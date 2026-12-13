@@ -212,7 +212,7 @@ func copySmallFile(src, dst string, mode os.FileMode) error {
 	return out.Close()
 }
 
-func sandboxEnvOverrides(realHome, vhome string, existing map[string]string) map[string]string {
+func sandboxEnvOverrides(realHome, vhome, workspace string, existing map[string]string, hideHome bool, extraRO []string) map[string]string {
 	if strings.TrimSpace(vhome) == "" {
 		return nil
 	}
@@ -242,7 +242,7 @@ func sandboxEnvOverrides(realHome, vhome string, existing map[string]string) map
 			{key: "RUSTUP_HOME", rel: ".rustup"},
 		} {
 			cand := filepath.Join(realHome, toolDir.rel)
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			if info, err := os.Stat(cand); err == nil && info.IsDir() && toolchainPathVisible(cand, workspace, realHome, hideHome, extraRO) {
 				setIfUnset(toolDir.key, cand)
 			}
 		}

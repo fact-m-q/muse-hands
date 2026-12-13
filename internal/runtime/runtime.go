@@ -18,23 +18,24 @@ type Runtime struct {
 	HoldMs    int
 	Workspace string
 
-	mu               sync.Mutex
-	sessions         map[string]*Session
-	memories         map[string]map[string]MemoryEntry
-	plans            map[string]*Plan
-	locks            map[string]*pathLock
-	requireWeb       bool
-	approvalURL      string
-	yolo             bool
-	sandboxEnabled   bool
-	sandboxHome      string
-	sandboxRO        []string
-	activity         []Activity
-	approvals        map[string]Approval
-	closers          []func()
-	auditPath        string
-	auditFileMu      sync.Mutex
-	claimOwnerLookup func(token string) string
+	mu                 sync.Mutex
+	sessions           map[string]*Session
+	memories           map[string]map[string]MemoryEntry
+	plans              map[string]*Plan
+	locks              map[string]*pathLock
+	requireWeb         bool
+	approvalURL        string
+	yolo               bool
+	sandboxEnabled     bool
+	sandboxHideSecrets bool
+	sandboxHome        string
+	sandboxRO          []string
+	activity           []Activity
+	approvals          map[string]Approval
+	closers            []func()
+	auditPath          string
+	auditFileMu        sync.Mutex
+	claimOwnerLookup   func(token string) string
 }
 
 // Session is one MCP client. A path it writes is claimed against other sessions,
@@ -65,14 +66,15 @@ func New(holdMs int, workspace string) *Runtime {
 		holdMs = 45_000
 	}
 	return &Runtime{
-		HoldMs:         holdMs,
-		Workspace:      workspace,
-		sessions:       make(map[string]*Session),
-		memories:       make(map[string]map[string]MemoryEntry),
-		plans:          make(map[string]*Plan),
-		locks:          make(map[string]*pathLock),
-		yolo:           os.Getenv("GEMINI_HANDS_YOLO") == "1",
-		sandboxEnabled: sandboxAvailable(),
+		HoldMs:             holdMs,
+		Workspace:          workspace,
+		sessions:           make(map[string]*Session),
+		memories:           make(map[string]map[string]MemoryEntry),
+		plans:              make(map[string]*Plan),
+		locks:              make(map[string]*pathLock),
+		yolo:               os.Getenv("GEMINI_HANDS_YOLO") == "1",
+		sandboxEnabled:     sandboxAvailable(),
+		sandboxHideSecrets: os.Getenv("GEMINI_HANDS_SANDBOX_HIDE_SECRETS") == "1",
 	}
 }
 
@@ -102,6 +104,24 @@ func (rt *Runtime) SetSandbox(enabled bool) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	rt.sandboxEnabled = enabled && sandboxAvailable()
+}
+
+// SandboxHideSecrets reports whether opt-in home hiding and secret-like
+// environment filtering is requested. It takes effect only while the OS
+// sandbox is active.
+func (rt *Runtime) SandboxHideSecrets() bool {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	return rt.sandboxHideSecrets
+}
+
+// SetSandboxHideSecrets enables or disables opt-in home hiding and
+// secret-like environment filtering. The change applies to later commands
+// only while the OS sandbox is active.
+func (rt *Runtime) SetSandboxHideSecrets(enabled bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.sandboxHideSecrets = enabled
 }
 
 // SandboxMode returns the active sandbox backend name ("seatbelt" or "none").

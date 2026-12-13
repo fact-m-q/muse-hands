@@ -77,7 +77,7 @@ func collectBwrapReadOnly(workspace string, paths []string, statFn func(string) 
 	return out
 }
 
-func buildBwrapArgs(workspace, sandboxHome string, masks []bwrapMask, cmdPath string, cmdArgs []string) []string {
+func buildBwrapArgs(workspace, sandboxHome, hideHome string, masks []bwrapMask, cmdPath string, cmdArgs []string) []string {
 	ws := Canonical(workspace)
 	args := []string{
 		"--ro-bind", "/", "/",
@@ -87,6 +87,12 @@ func buildBwrapArgs(workspace, sandboxHome string, masks []bwrapMask, cmdPath st
 		"--setenv", "TMPDIR", "/tmp",
 	}
 	args = append(args, wslBwrapArgs(nil)...)
+	// Cover the real home before the workspace bind so a workspace inside
+	// the home (or under /mnt on WSL) is mounted back on top and stays usable.
+	hiddenHome := bwrapHiddenHome(ws, hideHome)
+	if hiddenHome != "" && !homeCoveredByWSLMnt(hiddenHome) {
+		args = append(args, "--tmpfs", hiddenHome)
+	}
 	args = append(args, "--bind", ws, ws)
 	if strings.TrimSpace(sandboxHome) != "" {
 		vhome := Canonical(sandboxHome)
@@ -98,6 +104,9 @@ func buildBwrapArgs(workspace, sandboxHome string, masks []bwrapMask, cmdPath st
 	}
 	args = append(args, "--chdir", ws, "--die-with-parent")
 	for _, m := range masks {
+		if hiddenHome != "" && (m.kind == maskDir || m.kind == maskFile) && coveredByHiddenHome(m.path, hiddenHome, ws) {
+			continue
+		}
 		switch m.kind {
 		case maskDir:
 			args = append(args, "--tmpfs", m.path)

@@ -328,11 +328,11 @@ func TestYoloFlagsAndStartupFormatting(t *testing.T) {
 	if !strings.Contains(stdioSummary, "Mode:      yolo (confirmations disabled)") {
 		t.Fatalf("missing YOLO mode line in stdio summary:\n%s", stdioSummary)
 	}
-	httpSummary := formatHTTPStartup("/work/demo", "none", "", "https://example.ts.net/mcp", true)
+	httpSummary := formatHTTPStartup("/work/demo", "none", "", "https://example.ts.net/mcp", true, false)
 	if !strings.Contains(httpSummary, "Mode:      yolo (confirmations disabled)") {
 		t.Fatalf("missing YOLO mode line in http summary:\n%s", httpSummary)
 	}
-	httpBearerSummary := formatHTTPStartupFull("/work/demo", "none", "", "https://example.ts.net/mcp", "gh_secret_123", true)
+	httpBearerSummary := formatHTTPStartupFull("/work/demo", "none", "", "https://example.ts.net/mcp", "gh_secret_123", true, false)
 	if !strings.Contains(httpBearerSummary, "Mode:      yolo (confirmations disabled)") || !strings.Contains(httpBearerSummary, "Bearer gh_secret_123") {
 		t.Fatalf("unexpected http bearer YOLO summary:\n%s", httpBearerSummary)
 	}
@@ -346,6 +346,71 @@ func TestYoloFlagsAndStartupFormatting(t *testing.T) {
 	for _, lang := range []string{"en", "zh"} {
 		if !strings.Contains(i18n.TLang(lang, "cli.help", nil), "GEMINI_HANDS_YOLO=1") {
 			t.Fatalf("cli.help (%s) missing GEMINI_HANDS_YOLO=1", lang)
+		}
+	}
+
+	var hideBuf bytes.Buffer
+	hideFS, hideFl := newStdioFlagSet(&hideBuf)
+	if err := hideFS.Parse([]string{"--sandbox-hide-secrets", "--workspace", "/work/demo"}); err != nil {
+		t.Fatalf("stdio --sandbox-hide-secrets parse: %v", err)
+	}
+	if !*hideFl.hideSecrets {
+		t.Fatal("expected stdio --sandbox-hide-secrets flag to be true")
+	}
+	var serveHideBuf bytes.Buffer
+	serveFS, serveHideFl := newServeFlagSet(&serveHideBuf)
+	if err := serveFS.Parse([]string{"--sandbox-hide-secrets"}); err != nil {
+		t.Fatalf("serve --sandbox-hide-secrets parse: %v", err)
+	}
+	if !*serveHideFl.hideSecrets {
+		t.Fatal("expected serve --sandbox-hide-secrets flag to be true")
+	}
+	hideConfig := stdioMCPConfigJSON(stdioStartupOptions{
+		Command:     "gemini-hands",
+		Workspace:   "/work/demo",
+		HideSecrets: true,
+		SandboxMode: "bwrap",
+	})
+	if !strings.Contains(hideConfig, `"--sandbox-hide-secrets"`) {
+		t.Fatalf("expected --sandbox-hide-secrets in stdio MCP config JSON:\n%s", hideConfig)
+	}
+	if strings.Contains(stdioMCPConfigJSON(stdioStartupOptions{
+		Command:        "gemini-hands",
+		Workspace:      "/work/demo",
+		HideSecrets:    true,
+		DisableSandbox: true,
+	}), "--sandbox-hide-secrets") {
+		t.Fatal("--sandbox-hide-secrets should be omitted when --no-sandbox is set")
+	}
+	hideSummary := formatStdioStartup(stdioStartupOptions{
+		Command:     "gemini-hands",
+		Workspace:   "/work/demo",
+		SandboxMode: "bwrap",
+		HideSecrets: true,
+	})
+	if !strings.Contains(hideSummary, "Secrets:   hidden") {
+		t.Fatalf("missing secrets line in stdio summary:\n%s", hideSummary)
+	}
+	offSummary := formatHTTPStartup("/work/demo", "none", "", "https://example.ts.net/mcp", false, true)
+	if !strings.Contains(offSummary, "Secrets:   requested, not applied") {
+		t.Fatalf("missing inactive secrets line:\n%s", offSummary)
+	}
+	hideBuf.Reset()
+	helpFS, _ := newStdioFlagSet(&hideBuf)
+	_ = helpFS.Parse([]string{"-h"})
+	if !strings.Contains(hideBuf.String(), "sandbox-hide-secrets") || !strings.Contains(hideBuf.String(), "GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1") {
+		t.Fatalf("stdio -h missing secret-hiding flag or env:\n%s", hideBuf.String())
+	}
+	serveHideBuf.Reset()
+	serveHelp, _ := newServeFlagSet(&serveHideBuf)
+	_ = serveHelp.Parse([]string{"-h"})
+	if !strings.Contains(serveHideBuf.String(), "sandbox-hide-secrets") || !strings.Contains(serveHideBuf.String(), "GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1") {
+		t.Fatalf("serve -h missing secret-hiding flag:\n%s", serveHideBuf.String())
+	}
+	for _, lang := range []string{"en", "zh"} {
+		help := i18n.TLang(lang, "cli.help", nil)
+		if !strings.Contains(help, "GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1") {
+			t.Fatalf("cli.help (%s) missing GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1", lang)
 		}
 	}
 }

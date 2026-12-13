@@ -125,8 +125,83 @@ func TestPrepareSandboxHomeAndEnvOverrides(t *testing.T) {
 		t.Fatalf("private key must NOT be copied to virtual home: %v", err)
 	}
 
-	env := sandboxEnvOverrides(realHome, vhome, map[string]string{"PATH": "/usr/bin"})
+	env := sandboxEnvOverrides(realHome, vhome, filepath.Join(realHome, "proj"), map[string]string{"PATH": "/usr/bin"}, false, nil)
 	if env["HOME"] != vhome || env["XDG_CACHE_HOME"] != filepath.Join(vhome, ".cache") || env["GOPATH"] != filepath.Join(realHome, "go") {
 		t.Fatalf("unexpected sandboxEnvOverrides: %#v", env)
+	}
+
+	hidden := sandboxEnvOverrides(realHome, vhome, filepath.Join(realHome, "proj"), map[string]string{"PATH": "/usr/bin"}, true, nil)
+	if _, ok := hidden["GOPATH"]; ok {
+		t.Fatalf("GOPATH should not point into a hidden home: %#v", hidden)
+	}
+	allowed := sandboxEnvOverrides(realHome, vhome, filepath.Join(realHome, "proj"), map[string]string{"PATH": "/usr/bin"}, true, []string{filepath.Join(realHome, "go")})
+	if allowed["GOPATH"] != filepath.Join(realHome, "go") {
+		t.Fatalf("GOPATH under --sandbox-ro should stay visible: %#v", allowed)
+	}
+	wsIsHome := sandboxEnvOverrides(realHome, vhome, realHome, map[string]string{}, true, nil)
+	if wsIsHome["GOPATH"] != filepath.Join(realHome, "go") {
+		t.Fatalf("GOPATH should stay when the workspace is the home: %#v", wsIsHome)
+	}
+}
+
+func TestSeatbeltProfileHidesHomeExceptWorkspaceAndAllowances(t *testing.T) {
+	vhome := "/tmp/sb-home-123"
+	profile := seatbeltProfile(seatbeltOptions{
+		Workspace:         "/home/me/proj",
+		SandboxHome:       vhome,
+		TempDirs:          []string{"/tmp"},
+		DenyPaths:         []string{"/home/me/.ssh", "/home/me/.gnupg"},
+		SSHMetaDirs:       []string{"/home/me/.ssh"},
+		AllowReadLiterals: []string{"/home/me/.ssh/config", "/home/me/.ssh/known_hosts"},
+		AllowReadSubpaths: []string{"/home/me/.myapp"},
+		AuditDenied:       []string{"/home/me/proj/audit.jsonl"},
+		HideHome:          "/home/me",
+	})
+	homeDeny := strings.Index(profile, "(subpath \"/home/me\")")
+	if homeDeny < 0 {
+		t.Fatalf("missing home deny:\n%s", profile)
+	}
+	rest := profile[homeDeny:]
+	wsAllow := strings.Index(rest, "(subpath \"/home/me/proj\")")
+	sshAllow := strings.Index(rest, "(literal \"/home/me/.ssh/config\")")
+	roAllow := strings.Index(rest, "(subpath \"/home/me/.myapp\")")
+	auditDeny := strings.LastIndex(rest, "/home/me/proj/audit.jsonl")
+	if wsAllow < 0 || sshAllow < wsAllow || roAllow < sshAllow || auditDeny < roAllow {
+		t.Fatalf("home deny must precede workspace, ssh, and sandbox-ro allows, with audit last:\n%s", profile)
+	}
+	unlinkAt := strings.LastIndex(profile, `(deny file-write-unlink (literal "/home/me/proj"))`)
+	if unlinkAt < homeDeny+wsAllow {
+		t.Fatalf("workspace unlink deny must follow the workspace reopen:\n%s", profile)
+	}
+	if !strings.Contains(profile, "(subpath \"/home/me/.ssh\")") {
+		t.Fatalf("ssh private-key directory must stay denied:\n%s", profile)
+	}
+
+	same := seatbeltProfile(seatbeltOptions{
+		Workspace: "/home/me",
+		HideHome:  "/home/me",
+		DenyPaths: []string{"/home/me/.ssh"},
+	})
+	if strings.Contains(same, "(deny file-read* file-write*\n    (subpath \"/home/me\"))") {
+		t.Fatalf("workspace that is the home must not be denied wholesale:\n%s", same)
+	}
+	parent := seatbeltProfile(seatbeltOptions{
+		Workspace: "/home",
+		HideHome:  "/home/me",
+	})
+	if strings.Contains(parent, "(subpath \"/home/me\")") {
+		t.Fatalf("workspace that contains the home must not hide it:\n%s", parent)
+	}
+
+	insideVHome := "/home/me/.cache/sb"
+	withVHome := seatbeltProfile(seatbeltOptions{
+		Workspace:   "/home/me/proj",
+		SandboxHome: insideVHome,
+		HideHome:    "/home/me",
+	})
+	vDeny := strings.Index(withVHome, "(subpath \"/home/me\")")
+	vAllow := strings.LastIndex(withVHome, "(subpath \""+Canonical(insideVHome)+"\")")
+	if vDeny < 0 || vAllow < vDeny || !strings.Contains(withVHome[vAllow:], `(deny file-write* (subpath "`+Canonical(insideVHome)+`/.ssh"))`) {
+		t.Fatalf("virtual home inside the real home must be reopened and its .ssh kept read-only:\n%s", withVHome)
 	}
 }

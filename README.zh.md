@@ -274,7 +274,7 @@ gemini-hands init            用参数写一整份配置（需要 --connect）
 
 `config.json` 已经存在时，`gemini-hands serve` 直接启动，不打开设置界面。单独的 `gemini-hands` 或 `gemini-hands serve --setup` 才会打开。
 
-`stdio` 和 `serve` 还可加 `--workspace`、`--hold-ms`、`--audit-log`（或 `--no-audit-log`）、`--no-sandbox`、`--sandbox-ro` 和 `--yolo`。`serve` 还可加 `--port` 和 `--listen-host`。`gemini-hands stdio --help` 和 `gemini-hands serve --help` 会列出这些参数。`--no-sandbox` 和 `GEMINI_HANDS_NO_SANDBOX=1` 关掉操作系统沙箱，改回 Confirm / 拒绝拦截。`--yolo`（或 `GEMINI_HANDS_YOLO=1`）默认不开启，显式开启后可免除客户端 `destructiveHint` 弹窗、本地 `Confirm` 拦截和远端 `/web` 命令审批，同时保留操作系统沙箱与工作区路径限制。需要注意，MCP 的 ToolAnnotations 仅作为给客户端的参考提示，宿主客户端或其云端安全审查仍可能对个别高影响调用（如整文件覆盖）弹出一次性确认。
+`stdio` 和 `serve` 还可加 `--workspace`、`--hold-ms`、`--audit-log`（或 `--no-audit-log`）、`--no-sandbox`、`--sandbox-ro`、`--sandbox-hide-secrets` 和 `--yolo`。`serve` 还可加 `--port` 和 `--listen-host`。`gemini-hands stdio --help` 和 `gemini-hands serve --help` 会列出这些参数。`--no-sandbox` 和 `GEMINI_HANDS_NO_SANDBOX=1` 关掉操作系统沙箱，改回 Confirm / 拒绝拦截。`--yolo`（或 `GEMINI_HANDS_YOLO=1`）默认不开启，显式开启后可免除客户端 `destructiveHint` 弹窗、本地 `Confirm` 拦截和远端 `/web` 命令审批，同时保留操作系统沙箱与工作区路径限制。需要注意，MCP 的 ToolAnnotations 仅作为给客户端的参考提示，宿主客户端或其云端安全审查仍可能对个别高影响调用（如整文件覆盖）弹出一次性确认。`--sandbox-hide-secrets`（或 `GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1`）同样默认关闭。操作系统沙箱开启时，它会让 `run_command` 看不到真实家目录，并丢掉名字像密钥的环境变量。Windows 上或沙箱关闭时没有任何作用。详见下方「命令沙箱」。
 
 ```bash
 gemini-hands setup
@@ -372,10 +372,12 @@ gemini-hands init --connect public --public-url https://space.example.com --port
 
 **命令沙箱。** macOS 上会先做一次短试跑探测 `sandbox-exec` 是否可用，通过后将 `run_command` 包进 Seatbelt（若宿主桌面客户端本身已在 macOS 沙箱内导致 `sandbox_apply: Operation not permitted`，则自动降级为 `sandbox: none`，避免报错中断）。Linux 上，若 `PATH` 里有 `bwrap` 且短探测成功，会包进 bubblewrap。此时 `server_info` 的 `sandbox` 为 `seatbelt`、`bwrap` 或 `none`。这不是封闭容器：
 
-- **工作目录与虚拟 `$HOME`。** 工作区与一个随服务生命周期创建的隔离可写虚拟 `$HOME` 可写（已把 `XDG_*`、`GOCACHE`、npm/uv 缓存指过去，并在启动时拷贝无害的 git / ssh 客户端配置副本、退出时自动清理）；宿主机已有工具链目录（`~/go`、`~/.cargo`、`~/.rustup`）保留只读可用。Linux 上 `/tmp` 也是独立的 tmpfs（`TMPDIR=/tmp`）。
+- **工作目录与虚拟 `$HOME`。** 工作区与一个随服务生命周期创建的隔离可写虚拟 `$HOME` 可写（已把 `XDG_*`、`GOCACHE`、npm/uv 缓存指过去，并在启动时拷贝无害的 git / ssh 客户端配置副本、退出时自动清理）；宿主机已有工具链目录（`~/go`、`~/.cargo`、`~/.rustup`）默认仍只读可用；开启 `--sandbox-hide-secrets` 后不再自动暴露。Linux 上 `/tmp` 也是独立的 tmpfs（`TMPDIR=/tmp`）。
 - **Linux（`bwrap`）。** 把 `/` 只读绑定进去（`--ro-bind / /`），网络仍开放（没有 `--unshare-net`），挂载可写虚拟 `$HOME`，并遮蔽敏感凭据目录（含 `~/.ssh`）、个人目录（`~/Documents`、`~/Desktop`、`~/Downloads`，除非工作区就在里面）、shell 历史和审计日志；仅重新只读绑定安全的 SSH 元数据文件（`~/.ssh/config`、`known_hosts`、`known_hosts2`）以及 `--sandbox-ro` 显式放行的路径，保证 SSH Host 别名与 `ssh-agent` 可用，同时私钥不可读。
+- **WSL。** 仅当主机是 WSL 时，bubblewrap 会在绑定工作区之前多加一组参数：在 `/mnt` 上挂 tmpfs，并传入 `--unsetenv WSL_INTEROP`。若 `/mnt/wsl/resolv.conf` 存在，则把它只读绑定回去，这样当 `/etc/resolv.conf` 指向该文件时 DNS 仍然可用。若 `/run/WSL` 是目录，则用 tmpfs 盖住它。`/mnt` 上的 tmpfs 会藏起 Windows 盘符；清掉 `WSL_INTEROP` 并盖住 `/run/WSL` 会切断 Windows 互操作，沙箱里的命令不能再启动 Windows `.exe`。工作区绑定发生在 `/mnt` tmpfs 之后，因此位于 `/mnt` 下的工作区（例如 `/mnt/c/...`）仍然可用。普通 Linux 不会加上这些参数。
 - **macOS（`seatbelt`）。** 拒绝向工作区、虚拟 `$HOME`（`.ssh` 除外）和临时目录之外写入，同时拒绝读写凭据路径（含 `~/.ssh`）、个人目录（除非工作区在其中）、shell 历史及审计日志；精准放行 `~/.ssh/config` / `known_hosts` 单文件只读与 `--sandbox-ro` 路径只读，确保 SSH 私钥不可被读取或列目录。
-- **降级与自定义只读。** Windows 以及 Seatbelt（含嵌套沙箱）或 `bwrap` 不可用的机器自动降级为 `sandbox: none` 并启用 `Confirm` 静态护栏。如需给特定工具额外放行宿主机只读配置目录，可重复传入 `--sandbox-ro <path>` 或设置 `GEMINI_HANDS_SANDBOX_RO`。
+- **可选：隐藏家目录与密钥环境变量（`--sandbox-hide-secrets`、`GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1`）。** 默认关闭，只有传入该参数或把变量设为 `1` 才生效，并且只在操作系统沙箱开启时生效（Linux bubblewrap 或 macOS Seatbelt）。Windows 上，以及沙箱关闭时（`--no-sandbox`、`GEMINI_HANDS_NO_SANDBOX=1`，或 Seatbelt / bubblewrap 不可用），这个参数和变量会被接受，但不改变命令行为。开启后，`run_command` 读不到真实家目录里其余的文件，包括原本不在凭据黑名单上的文件，例如 `~/.config` 里的 token。Bubblewrap 会在绑定工作区之前在家目录上挂 tmpfs。在 WSL 上，如果家目录本来就在 `/mnt` 下面，则由那层 `/mnt` tmpfs 盖住，不再单独挂一次。Seatbelt 会拒绝读写该家目录，然后再把工作区重新放行。位于家目录里面的项目目录仍然可读可写。如果工作区*就是*家目录（这也是默认工作区），或者工作区包含家目录，则不会盖住家目录，否则工作区本身也不可用。虚拟 `$HOME`、拷进其中的 git / SSH 客户端文件、宿主机上只读的 `~/.ssh/config`、`known_hosts`、`known_hosts2`，以及每一条 `--sandbox-ro` / `GEMINI_HANDS_SANDBOX_RO` 路径都继续可用。SSH 私钥仍然不可读。家目录下的宿主机工具链目录（`~/go`、`~/.cargo`、`~/.rustup`）不再自动填进环境变量；命令还需要它们时请传 `--sandbox-ro`。若某条 `--sandbox-ro` 正好是家目录或家目录的上级，则这条显式放行优先，该目录树重新可读。同一模式还会在命令启动前丢掉从父进程继承的、名字看起来像密钥的环境变量。比较时不区分大小写，并按 `_` 分段。某一段等于或以这些词结尾时丢掉：`SECRET`、`SECRETS`、`TOKEN`、`TOKENS`、`PASSWORD`、`PASSWD`、`APIKEY`、`APIKEYS`、`CREDENTIAL`、`CREDENTIALS`（因此 `MYSECRET` 会丢掉，`TOKENIZERS` 不会）。某一段正好是 `PASS` 或 `PWD` 时也丢掉，但变量名本身是 `PWD` 或 `OLDPWD` 时保留。相邻两段构成 `API`+`KEY`/`KEYS`、`ACCESS`+`KEY`/`KEYS`、`PRIVATE`+`KEY`/`KEYS`、`ACCESS`/`SESSION`/`AUTH`+`TOKEN`/`TOKENS`，或 `CLIENT`+`SECRET`/`SECRETS` 时也丢掉。会被丢掉的例子：`OPENAI_API_KEY`、`AWS_SECRET_ACCESS_KEY`、`AWS_ACCESS_KEY_ID`、`AWS_SESSION_TOKEN`、`GITHUB_TOKEN`、`DATABASE_PASSWORD`。会保留的例子：`PATH`、`HOME`、`USER`、`SHELL`、`TERM`、`LANG`、`SSH_AUTH_SOCK`、`GOPATH`、`TOKENIZERS_PARALLELISM`。只看变量名，不看值，所以写在中性名字里的密码仍会保留。沙箱自己设置的变量（`HOME`、`PWD`、`PATH`、Linux 上的 `TMPDIR`，以及虚拟 `XDG_*` 目录）仍会设置。
+- **降级与自定义只读。** Windows 以及 Seatbelt（含嵌套沙箱）或 `bwrap` 不可用的机器自动降级为 `sandbox: none` 并启用 `Confirm` 静态护栏。此时 `--sandbox-hide-secrets` 会被接受，但不改变命令行为。如需给特定工具额外放行宿主机只读配置目录，可重复传入 `--sandbox-ro <path>` 或设置 `GEMINI_HANDS_SANDBOX_RO`。
 
 沙箱开着时，本机和 stdio 模式在破坏性命令之前不再要求 `Confirm`。命令会直接执行，只受上面的操作系统限制。远程 HTTP 即使开了沙箱，仍然要在 `/web` 上「批准一次」，再带 `Confirm: true`。`--no-sandbox` 或 `GEMINI_HANDS_NO_SANDBOX=1` 强制 `sandbox: none`。
 
@@ -457,6 +459,7 @@ curl -sS "$(gemini-hands url | sed 's|/mcp$||')/healthz"
 | `GEMINI_HANDS_NO_SANDBOX` | 设为 `1` 时关闭 Seatbelt / bubblewrap，改用 Confirm 拦截 |
 | `GEMINI_HANDS_YOLO` | 设为 `1` 时显式开启 YOLO 模式（关闭 MCP 工具确认弹窗与命令审批拦截，保留 OS 沙箱与工作区限制） |
 | `GEMINI_HANDS_SANDBOX_RO` | 额外只读放行给沙箱的宿主机路径（按路径分隔符拼接，等同 `--sandbox-ro`） |
+| `GEMINI_HANDS_SANDBOX_HIDE_SECRETS` | 设为 `1` 时，在操作系统沙箱开启的前提下隐藏真实家目录并丢掉名字像密钥的环境变量（等同 `--sandbox-hide-secrets`）。默认关闭。Windows 上或沙箱关闭时无效。匹配规则和工作区例外见「命令沙箱」 |
 | `GEMINI_HANDS_AUDIT_LOG` | 审计 JSONL 路径，或 `off` / `none` 关闭。默认 `~/.gemini-hands/audit.jsonl` |
 | `GEMINI_HANDS_NO_LOGIN_PATH` | 设为 `1` 时不为图形界面启动去探测 Unix 登录 shell 的 `PATH` |
 | `GEMINI_HANDS_CLOUDFLARED` | 显式指定 `cloudflared` 二进制路径 |

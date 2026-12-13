@@ -91,16 +91,18 @@ func RunCommandContext(ctx context.Context, rt *Runtime, session *Session, comma
 	taskID := fmt.Sprintf("%s/task-%d", session.ID, step)
 	cmd := shellCommand(command)
 	sandboxHome := ""
+	hideSecrets := false
 	if rt.SandboxActive() {
+		hideSecrets = rt.SandboxHideSecrets()
 		sandboxHome = rt.SandboxHome()
-		wrapped, sErr := wrapSandboxCommand(cmd, workspace, sandboxHome, rt.SandboxReadOnly(), rt.auditDeniedPaths())
+		wrapped, sErr := wrapSandboxCommand(cmd, workspace, sandboxHome, rt.SandboxReadOnly(), rt.auditDeniedPaths(), hideSecrets)
 		if sErr != nil {
 			return "", toolerr.Newf("run_command sandbox failed: %s", sErr.Error())
 		}
 		cmd = wrapped
 	}
 	cmd.Dir = workspace
-	cmd.Env = commandEnv(workspace, sandboxHome)
+	cmd.Env = commandEnv(workspace, sandboxHome, hideSecrets, rt.SandboxReadOnly())
 	setSysProcAttr(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -475,7 +477,7 @@ func ensureWorkspace(path string) (string, error) {
 	return path, nil
 }
 
-func commandEnv(workspace, sandboxHome string) []string {
+func commandEnv(workspace, sandboxHome string, dropSecrets bool, extraRO []string) []string {
 	overrides := map[string]string{
 		"PWD":       workspace,
 		"TERM":      "dumb",
@@ -491,7 +493,7 @@ func commandEnv(workspace, sandboxHome string) []string {
 	}
 	if sandboxHome != "" {
 		realHome, _ := os.UserHomeDir()
-		for k, v := range sandboxEnvOverrides(realHome, sandboxHome, existing) {
+		for k, v := range sandboxEnvOverrides(realHome, sandboxHome, workspace, existing, dropSecrets, extraRO) {
 			overrides[k] = v
 		}
 	}
@@ -503,6 +505,9 @@ func commandEnv(workspace, sandboxHome string) []string {
 			continue
 		}
 		if _, skip := overrides[key]; skip {
+			continue
+		}
+		if dropSecrets && secretLikeEnvName(key) {
 			continue
 		}
 		out = append(out, kv)
