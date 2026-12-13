@@ -47,3 +47,35 @@ func TestDefaultsUseHome(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExpandWorkspaceWindowsEnvQuotesAndDollarDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	gotPercent, err := ExpandWorkspace(`%USERPROFILE%/Desktop`)
+	if err != nil {
+		t.Fatalf("ExpandWorkspace percent var failed: %v", err)
+	}
+	if gotPercent != filepath.Join(home, "Desktop") {
+		t.Fatalf("got %q, want %q", gotPercent, filepath.Join(home, "Desktop"))
+	}
+
+	gotQuoted, err := ExpandWorkspace(`"` + filepath.Join(home, "work") + `"`)
+	if err != nil {
+		t.Fatalf("ExpandWorkspace quoted path failed: %v", err)
+	}
+	if gotQuoted != filepath.Join(home, "work") {
+		t.Fatalf("got %q, want %q", gotQuoted, filepath.Join(home, "work"))
+	}
+
+	// Unset $variables must stay intact so folders like $shared or C$ are not corrupted.
+	dollarDir := filepath.Join(home, "$shared_unset_dir")
+	gotDollar, err := ExpandWorkspace(dollarDir)
+	if err != nil {
+		t.Fatalf("ExpandWorkspace dollar dir failed: %v", err)
+	}
+	if gotDollar != dollarDir {
+		t.Fatalf("dollar dir corrupted: got %q, want %q", gotDollar, dollarDir)
+	}
+}

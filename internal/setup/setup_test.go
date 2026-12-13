@@ -30,3 +30,27 @@ func TestPublicRequiresHTTPS(t *testing.T) {
 		t.Fatal("http should fail")
 	}
 }
+
+func TestFromFormHandlesWindowsBackslashesAndQuotes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	// Reproduces C:\Users\Administrator (\U and \A invalid JSON escapes if hand-quoted).
+	cfg, err := FromForm("local", "7676", "", `~\Users\Administrator`, "en", 45000)
+	if err != nil {
+		t.Fatalf("FromForm rejected backslash workspace path: %v", err)
+	}
+	if !strings.Contains(cfg.Workspace, "Administrator") {
+		t.Fatalf("unexpected workspace: %q", cfg.Workspace)
+	}
+
+	// Reproduces pasting "~\Users\Administrator" from Windows Explorer "Copy as path".
+	cfgQuoted, err := FromForm("local", "7676", "", `"~\Users\Administrator"`, "en", 45000)
+	if err != nil {
+		t.Fatalf("FromForm rejected quoted backslash workspace path: %v", err)
+	}
+	if cfgQuoted.Workspace != cfg.Workspace {
+		t.Fatalf("quoted workspace %q != %q", cfgQuoted.Workspace, cfg.Workspace)
+	}
+}

@@ -3,9 +3,7 @@ package instance
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -61,10 +59,15 @@ func Record(cfg config.Config) error {
 	}, "", "  ")
 	body = append(body, '\n')
 	target := path()
-	if err := os.WriteFile(target+".tmp", body, 0o600); err != nil {
+	temp := target + ".tmp"
+	if err := os.WriteFile(temp, body, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(target+".tmp", target)
+	if err := os.Rename(temp, target); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	return nil
 }
 
 // Clear removes http.json when it belongs to this process, or always when force is set.
@@ -151,28 +154,14 @@ func Alive(pid int) bool {
 	return signalPID(pid, 0) == nil
 }
 
-// Command is the process command line.
+// Command is the process command line (or image name on Windows).
 func Command(pid int) string {
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return processCommand(pid)
 }
 
 // ListenerPID is the process listening on port, or 0.
 func ListenerPID(port int) int {
-	out, err := exec.Command("lsof", "-nP", "-t", "-iTCP:"+strconv.Itoa(port), "-sTCP:LISTEN").Output()
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if n, err := strconv.Atoi(line); err == nil {
-			return n
-		}
-	}
-	return 0
+	return listenerPID(port)
 }
 
 func serving(live Live) bool {

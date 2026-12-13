@@ -101,6 +101,21 @@ func parentOf(p string) string {
 	return trimmed[:i]
 }
 
+// SamePath reports whether a and b refer to the same cleaned path (case-insensitively on Windows).
+func SamePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	return os.PathSeparator == '\\' && strings.EqualFold(a, b)
+}
+
+func pathKey(p string) string {
+	if os.PathSeparator == '\\' {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
 // Within reports whether path is inside parent. Equal paths are not within.
 func Within(path, parent string) bool {
 	rel, err := filepath.Rel(parent, path)

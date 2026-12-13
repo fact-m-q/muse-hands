@@ -203,6 +203,9 @@ func splitBraceGroup(word string, open int) ([]string, int, bool) {
 }
 
 func expandKnownParams(text, workspace string) (string, bool) {
+	if strings.Contains(text, "%") {
+		text = expandWindowsHomePercent(text)
+	}
 	if !strings.Contains(text, "$") {
 		return text, true
 	}
@@ -530,7 +533,7 @@ func asConcretePath(text, workspace string) string {
 		}
 		return target
 	}
-	if strings.HasPrefix(expanded, "/") {
+	if strings.HasPrefix(expanded, "/") || isWindowsDriveSlash(expanded) {
 		return path.Clean(expanded)
 	}
 	if strings.HasPrefix(expanded, "$") {
@@ -554,4 +557,30 @@ func lookupHome(name string) string {
 		return ""
 	}
 	return account.HomeDir
+}
+
+func isWindowsDriveSlash(p string) bool {
+	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func expandWindowsHomePercent(s string) string {
+	home := homeSlash()
+	if home == "" {
+		return s
+	}
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		if len(s)-i >= len("%USERPROFILE%") && strings.EqualFold(s[i:i+len("%USERPROFILE%")], "%USERPROFILE%") {
+			out.WriteString(home)
+			i += len("%USERPROFILE%")
+			continue
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
 }

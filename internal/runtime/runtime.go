@@ -326,7 +326,7 @@ func (rt *Runtime) EnsureAllowed(path string) (string, error) {
 		return "", toolerr.Newf("Access to sensitive path %s is denied", path)
 	}
 	root := rt.Root()
-	if cleaned != root && !Within(cleaned, root) {
+	if !SamePath(cleaned, root) && !Within(cleaned, root) {
 		return "", toolerr.Newf("Path %s is outside the configured workspace (%s)", path, root)
 	}
 	return cleaned, nil
@@ -334,11 +334,12 @@ func (rt *Runtime) EnsureAllowed(path string) (string, error) {
 
 // WithPath runs fn while holding the lock for a canonical path.
 func (rt *Runtime) WithPath(path string, fn func() error) error {
+	key := pathKey(path)
 	rt.mu.Lock()
-	lk := rt.locks[path]
+	lk := rt.locks[key]
 	if lk == nil {
 		lk = &pathLock{}
-		rt.locks[path] = lk
+		rt.locks[key] = lk
 	}
 	lk.refs++
 	rt.mu.Unlock()
@@ -347,8 +348,8 @@ func (rt *Runtime) WithPath(path string, fn func() error) error {
 		lk.mu.Unlock()
 		rt.mu.Lock()
 		lk.refs--
-		if lk.refs == 0 && rt.locks[path] == lk {
-			delete(rt.locks, path)
+		if lk.refs == 0 && rt.locks[key] == lk {
+			delete(rt.locks, key)
 		}
 		rt.mu.Unlock()
 	}()
@@ -367,7 +368,7 @@ func (rt *Runtime) EnsureClaim(session *Session, path string) error {
 			continue
 		}
 		for claimed := range other.claims {
-			if target == claimed || Within(target, claimed) || Within(claimed, target) {
+			if SamePath(target, claimed) || Within(target, claimed) || Within(claimed, target) {
 				return toolerr.Newf(
 					"%s is claimed by another Gemini session (%s). Work in a different directory, or wait until that session finishes.",
 					path, other.ID,
@@ -375,7 +376,7 @@ func (rt *Runtime) EnsureClaim(session *Session, path string) error {
 			}
 		}
 	}
-	session.claims[target] = struct{}{}
+	session.claims[pathKey(target)] = struct{}{}
 	return nil
 }
 

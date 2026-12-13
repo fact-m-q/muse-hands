@@ -65,7 +65,11 @@ func writeSecret(path string, data []byte) error {
 	if err := os.WriteFile(temp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(temp, path)
+	if err := os.Rename(temp, path); err != nil {
+		_ = os.Remove(temp)
+		return err
+	}
+	return nil
 }
 
 // ResolveEndpoint builds listen addresses and the MCP URL list.

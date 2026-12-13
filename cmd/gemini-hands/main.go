@@ -1054,5 +1054,10 @@ func printPassword() {
 }
 
 func pretty(cfg config.Config) string {
-	return fmt.Sprintf("{\n  \"connect\": %q,\n  \"listenPort\": %d,\n  \"workspace\": %q,\n  \"language\": %q\n}", cfg.Connect, cfg.ListenPort, cfg.Workspace, cfg.Language)
+	return marshalPrettyJSON(map[string]any{
+		"connect":    cfg.Connect,
+		"listenPort": cfg.ListenPort,
+		"workspace":  cfg.Workspace,
+		"language":   cfg.Language,
+	})
 }

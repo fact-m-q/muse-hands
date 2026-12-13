@@ -200,14 +200,19 @@ func Parse(data []byte) (Config, error) {
 	}, nil
 }
 
-// ExpandWorkspace resolves ~, environment variables, and a relative rejection
-// the same way the Python config does.
+// ExpandWorkspace resolves ~, environment variables ($VAR, ${VAR}, and %VAR%),
+// surrounding quotes from Windows "Copy as path", and rejects relative paths.
+// Unset environment variables are left intact, matching Python os.path.expandvars
+// so Windows paths containing '$' (such as administrative shares or $ folders) stay intact.
 func ExpandWorkspace(value string) (string, error) {
 	text := strings.TrimSpace(value)
+	if len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"' {
+		text = strings.TrimSpace(text[1 : len(text)-1])
+	}
 	if text == "" {
 		text = "~"
 	}
-	text = os.ExpandEnv(text)
+	text = expandWorkspaceEnv(text)
 	expanded, err := expandUser(text)
 	if err != nil {
 		return "", configErr("cannot expand workspace %q", value)
@@ -216,6 +221,89 @@ func ExpandWorkspace(value string) (string, error) {
 		return "", configErr("workspace must be an absolute path, or ~ for the home directory")
 	}
 	return filepath.Clean(expanded), nil
+}
+
+func expandWorkspaceEnv(text string) string {
+	// Expand Windows %VAR% tokens first when the named variable exists.
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		if text[i] == '%' {
+			if end := strings.IndexByte(text[i+1:], '%'); end > 0 {
+				name := text[i+1 : i+1+end]
+				if isEnvVarName(name) {
+					if val, ok := os.LookupEnv(name); ok && val != "" {
+						b.WriteString(val)
+						i += end + 2
+						continue
+					}
+				}
+			}
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	// Expand $VAR / ${VAR} only when defined so '$' in folder/share names is preserved.
+	s := b.String()
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] != '$' || i+1 >= len(s) {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		if s[i+1] == '{' {
+			if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+				name := s[i+2 : i+2+end]
+				if val, ok := os.LookupEnv(name); ok {
+					out.WriteString(val)
+				} else {
+					out.WriteString(s[i : i+end+3])
+				}
+				i += end + 3
+				continue
+			}
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+		if isEnvStart(s[i+1]) {
+			j := i + 2
+			for j < len(s) && isEnvCont(s[j]) {
+				j++
+			}
+			name := s[i+1 : j]
+			if val, ok := os.LookupEnv(name); ok {
+				out.WriteString(val)
+			} else {
+				out.WriteString(s[i:j])
+			}
+			i = j
+			continue
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String()
+}
+
+func isEnvStart(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+}
+
+func isEnvCont(c byte) bool {
+	return isEnvStart(c) || (c >= '0' && c <= '9')
+}
+
+func isEnvVarName(s string) bool {
+	if s == "" || !isEnvStart(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if !isEnvCont(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func expandUser(path string) (string, error) {

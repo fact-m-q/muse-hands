@@ -275,4 +275,33 @@ func TestWindowsCommandForms(t *testing.T) {
 			t.Fatalf("%q was refused: %s", command, got)
 		}
 	}
+
+	// Full destructiveForOS("windows") checks: trailing path backslashes inside quotes
+	// and PowerShell escaped quotes must work, while unclosed quotes and Windows
+	// sensitive paths (%USERPROFILE%\.ssh\id_rsa or backslash .ssh paths) are refused.
+	realHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	winAllowed := []string{
+		`dir "C:\Users\Administrator\"`,
+		`powershell -Command "echo \"hello\""`,
+		`go test .\...`,
+	}
+	for _, cmd := range winAllowed {
+		if got := destructiveForOS(cmd, 0, `C:\Users\Administrator`, "windows"); got != "" {
+			t.Fatalf("windows command %q unexpectedly refused: %s", cmd, got)
+		}
+	}
+	winSSH := strings.ReplaceAll(filepath.Join(realHome, ".ssh", "id_rsa"), "/", `\`)
+	winRefused := []string{
+		`dir "C:\Users\Administrator\unclosed`,
+		`type ` + winSSH,
+		`type %USERPROFILE%\.ssh\id_rsa`,
+	}
+	for _, cmd := range winRefused {
+		if got := destructiveForOS(cmd, 0, `C:\Users\Administrator`, "windows"); got == "" {
+			t.Fatalf("expected windows refusal for %q", cmd)
+		}
+	}
 }

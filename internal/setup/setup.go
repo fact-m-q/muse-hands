@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -43,7 +44,7 @@ func ModeGuide(connect string, port int, language string) string {
 		return i18n.TLang(language, "guide.local", map[string]any{"port": port})
 	case "tailscale":
 		missing := ""
-		if _, err := exec.LookPath("tailscale"); err != nil {
+		if tunnel.FindTailscale() == "" {
 			missing = i18n.TLang(language, "guide.missing_tailscale", nil)
 		}
 		return i18n.TLang(language, "guide.tailscale", map[string]any{"missing": missing, "port": port, "listen": listen})
@@ -113,22 +114,11 @@ func FromForm(connect, portText, publicURL, workspace, language string, hold int
 		"connect": connect, "listenPort": port, "publicBaseUrl": public,
 		"holdMs": hold, "workspace": workspace, "language": language,
 	}
-	return parseMap(raw)
-}
-
-func parseMap(raw map[string]any) (config.Config, error) {
-	// Reuse Parse by encoding. nil publicBaseUrl must be omitted or null.
-	body := "{"
-	body += `"connect":` + quote(str(raw["connect"])) + ","
-	body += `"listenPort":` + strconv.Itoa(raw["listenPort"].(int)) + ","
-	body += `"holdMs":` + strconv.Itoa(raw["holdMs"].(int)) + ","
-	body += `"workspace":` + quote(str(raw["workspace"])) + ","
-	body += `"language":` + quote(str(raw["language"]))
-	if raw["publicBaseUrl"] != nil && str(raw["publicBaseUrl"]) != "" {
-		body += `,"publicBaseUrl":` + quote(str(raw["publicBaseUrl"]))
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return config.Config{}, err
 	}
-	body += "}"
-	return config.Parse([]byte(body))
+	return config.Parse(encoded)
 }
 
 // Preview is the live summary under the form.
@@ -217,6 +207,3 @@ func DetectPublicURL(connect string) string {
 	}
 	return FirstHTTPS(b.String(), "")
 }
-
-func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
-func str(v any) string      { s, _ := v.(string); return s }

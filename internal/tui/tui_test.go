@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -439,6 +440,36 @@ func TestBubbleTeaEscOnRealPipeDoesNotHang(t *testing.T) {
 	}
 	if cmd == nil || cmd() != (tea.QuitMsg{}) {
 		t.Fatalf("Esc should return tea.Quit cmd")
+	}
+}
+
+func TestSaveBackslashWorkspaceDoesNotFailJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GEMINI_HANDS_HOME", filepath.Join(home, ".gemini-hands"))
+	t.Setenv("GEMINI_SPACE_HOME", "")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	i18n.Set("en")
+
+	m := NewModel(nil, false)
+	m.inputs[1].SetValue(`~\Users\Administrator`)
+	m.focus = 5
+	m.button = 0 // Save and start
+	m.syncFocus()
+	m.Key("enter")
+
+	if m.errText != "" {
+		t.Fatalf("unexpected save error on backslash workspace: %q", m.errText)
+	}
+	if !m.Done() || m.Result() == nil || !m.Result().Start {
+		t.Fatalf("expected Save and start to succeed: done=%v result=%#v", m.Done(), m.Result())
+	}
+	loaded, err := config.Load()
+	if err != nil {
+		t.Fatalf("saved config.json failed to reload: %v", err)
+	}
+	if !strings.Contains(loaded.Workspace, "Administrator") {
+		t.Fatalf("reloaded workspace = %q", loaded.Workspace)
 	}
 }
 

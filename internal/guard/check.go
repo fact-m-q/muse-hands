@@ -102,14 +102,31 @@ func Refuse(command string, confirm bool, workspace string) error {
 // workspace is the run_command directory; an empty workspace means "no
 // workspace", matching a None workspace in the Python guard.
 func DestructiveReason(command, workspace string) string {
-	return destructive(command, 0, workspace)
+	return destructiveForOS(command, 0, workspace, runtime.GOOS)
 }
 
 func destructive(command string, depth int, workspace string) string {
+	return destructiveForOS(command, depth, workspace, runtime.GOOS)
+}
+
+func destructiveForOS(command string, depth int, workspace string, goos string) string {
 	if depth > maxDepth {
 		return "command nesting too deep to inspect safely"
 	}
-	normalized, err := expandANSI(command)
+	if goos == "windows" {
+		if reason := windowsCommandReason(command, homeDir()); reason != "" {
+			return reason
+		}
+	}
+	posixInput := command
+	if goos == "windows" {
+		posixInput = windowsBackslashToSlashKeepEscapedQuote(command)
+	}
+	normalized, err := expandANSI(posixInput)
+	if err != nil && goos == "windows" && strings.Contains(command, `\"`) {
+		posixInput = strings.ReplaceAll(command, `\`, "/")
+		normalized, err = expandANSI(posixInput)
+	}
 	if err != nil {
 		return parseReason(err)
 	}
@@ -118,11 +135,16 @@ func destructive(command string, depth int, workspace string) string {
 		return parseReason(err)
 	}
 	for _, inner := range subs {
-		if reason := destructive(inner, depth+1, workspace); reason != "" {
+		if reason := destructiveForOS(inner, depth+1, workspace, goos); reason != "" {
 			return reason
 		}
 	}
 	pipes, err := pipelines(normalized)
+	if err != nil && goos == "windows" && strings.Contains(command, `\"`) {
+		if alt, altErr := expandANSI(strings.ReplaceAll(command, `\`, "/")); altErr == nil {
+			pipes, err = pipelines(alt)
+		}
+	}
 	if err != nil {
 		return parseReason(err)
 	}
@@ -137,12 +159,32 @@ func destructive(command string, depth int, workspace string) string {
 			}
 		}
 	}
-	if runtime.GOOS == "windows" {
-		if reason := windowsCommandReason(command, homeDir()); reason != "" {
-			return reason
-		}
-	}
 	return ""
+}
+
+// windowsBackslashToSlashKeepEscapedQuote converts Windows path backslashes to '/'
+// for POSIX guard inspection while keeping \" intact so escaped quotes inside
+// `powershell -Command "echo \"hi\""` still parse cleanly.
+func windowsBackslashToSlashKeepEscapedQuote(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' {
+			if i+1 < len(s) && s[i+1] == '"' {
+				b.WriteByte('\\')
+				b.WriteByte('"')
+				i++
+				continue
+			}
+			b.WriteByte('/')
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 func checkStage(words []string, depth int, workspace string, upstream [][]string) (string, error) {

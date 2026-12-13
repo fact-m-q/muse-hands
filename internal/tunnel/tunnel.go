@@ -152,9 +152,19 @@ func FindTailscale() string {
 	if path, err := exec.LookPath("tailscale"); err == nil {
 		return path
 	}
-	mac := "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-	if info, err := os.Stat(mac); err == nil && !info.IsDir() {
-		return mac
+	candidates := []string{
+		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+	}
+	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
+		if dir := strings.TrimSpace(os.Getenv(env)); dir != "" {
+			candidates = append(candidates, filepath.Join(dir, "Tailscale", "tailscale.exe"))
+		}
+	}
+	candidates = append(candidates, `C:\Program Files\Tailscale\tailscale.exe`)
+	for _, cand := range candidates {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
 	}
 	return ""
 }
