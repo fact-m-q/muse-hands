@@ -11,6 +11,7 @@ import (
 )
 
 func TestBuildBwrapArgsOrderAndMasking(t *testing.T) {
+	pinWSL(t, false)
 	base := Canonical(t.TempDir())
 	ws := filepath.Join(base, "ws")
 	vhome := filepath.Join(base, "vhome")
@@ -87,6 +88,7 @@ func TestBuildBwrapArgsOrderAndMasking(t *testing.T) {
 }
 
 func TestBwrapSSHConfigOnlyOtherCredentialsMasked(t *testing.T) {
+	pinWSL(t, false)
 	base := Canonical(t.TempDir())
 	home := filepath.Join(base, "home")
 	keys := filepath.Join(base, "real-keys")
@@ -156,6 +158,7 @@ func TestBwrapSSHConfigOnlyOtherCredentialsMasked(t *testing.T) {
 }
 
 func TestBuildBwrapArgsWorkspaceUnderTmp(t *testing.T) {
+	pinWSL(t, false)
 	ws := Canonical("/tmp/gemini-hands-ws")
 	args := buildBwrapArgs(ws, "", nil, "/bin/sh", []string{"-c", "pwd"})
 

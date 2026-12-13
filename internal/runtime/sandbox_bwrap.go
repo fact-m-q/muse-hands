@@ -85,8 +85,9 @@ func buildBwrapArgs(workspace, sandboxHome string, masks []bwrapMask, cmdPath st
 		"--proc", "/proc",
 		"--tmpfs", "/tmp",
 		"--setenv", "TMPDIR", "/tmp",
-		"--bind", ws, ws,
 	}
+	args = append(args, wslBwrapArgs(nil)...)
+	args = append(args, "--bind", ws, ws)
 	if strings.TrimSpace(sandboxHome) != "" {
 		vhome := Canonical(sandboxHome)
 		args = append(args, "--bind", vhome, vhome, "--setenv", "HOME", vhome)
