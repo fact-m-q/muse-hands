@@ -134,7 +134,7 @@ func runTUI(edit, startIfSaved bool, auditPath string) int {
 	fmt.Println(strings.Join(setup.ClientLines(result.Config), "\n"))
 	fmt.Println(i18n.T("cli.password_label", map[string]any{"token": result.Token}))
 	if result.Start || startIfSaved {
-		return serveConfig(result.Config, auditPath, false, false, resolveSandboxRO(nil), serveTunnelOpts{})
+		return serveConfig(result.Config, auditPath, false, false, false, resolveSandboxRO(nil), serveTunnelOpts{})
 	}
 	return 0
 }
@@ -578,25 +578,27 @@ func (s *stringSliceFlag) Set(val string) error {
 }
 
 type stdioFlags struct {
-	workspace  *string
-	hold       *int
-	auditLog   *string
-	noAuditLog *bool
-	noSandbox  *bool
-	yolo       *bool
-	sandboxRO  stringSliceFlag
+	workspace   *string
+	hold        *int
+	auditLog    *string
+	noAuditLog  *bool
+	noSandbox   *bool
+	yolo        *bool
+	hideSecrets *bool
+	sandboxRO   stringSliceFlag
 }
 
 func newStdioFlagSet(out io.Writer) (*flag.FlagSet, *stdioFlags) {
 	fs := flag.NewFlagSet("stdio", flag.ContinueOnError)
 	fs.SetOutput(out)
 	fl := &stdioFlags{
-		workspace:  fs.String("workspace", "", "Workspace directory bound to this stdio server (default from config.json or ~)"),
-		hold:       fs.Int("hold-ms", 0, "Wait milliseconds before returning a background task id (default 45000)"),
-		auditLog:   fs.String("audit-log", "", "JSONL audit log path, or off/none to disable (default ~/.gemini-hands/audit.jsonl)"),
-		noAuditLog: fs.Bool("no-audit-log", false, "Disable JSONL audit logging"),
-		noSandbox:  fs.Bool("no-sandbox", false, "Disable OS sandbox (macOS Seatbelt / Linux bwrap) for run_command"),
-		yolo:       fs.Bool("yolo", false, "Disable MCP tool confirmation prompts and command approval guards (keeps OS sandbox and workspace limits)"),
+		workspace:   fs.String("workspace", "", "Workspace directory bound to this stdio server (default from config.json or ~)"),
+		hold:        fs.Int("hold-ms", 0, "Wait milliseconds before returning a background task id (default 45000)"),
+		auditLog:    fs.String("audit-log", "", "JSONL audit log path, or off/none to disable (default ~/.gemini-hands/audit.jsonl)"),
+		noAuditLog:  fs.Bool("no-audit-log", false, "Disable JSONL audit logging"),
+		noSandbox:   fs.Bool("no-sandbox", false, "Disable OS sandbox (macOS Seatbelt / Linux bwrap) for run_command"),
+		yolo:        fs.Bool("yolo", false, "Disable MCP tool confirmation prompts and command approval guards (keeps OS sandbox and workspace limits)"),
+		hideSecrets: fs.Bool("sandbox-hide-secrets", false, "Opt-in (off by default; or GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1). While Seatbelt or bubblewrap is active, hide the real home from run_command (the workspace, safe SSH config/known_hosts, and --sandbox-ro stay available; a workspace that is the home is not hidden) and drop secret-like env names (SECRET, TOKEN, PASSWORD, API_KEY, ACCESS_KEY, and similar; keeps PATH, HOME, and SSH_AUTH_SOCK). No effect on Windows or when the sandbox is off"),
 	}
 	fs.Var(&fl.sandboxRO, "sandbox-ro", "Extra host path allowed read-only inside the sandbox (repeatable)")
 	fs.Usage = func() {
@@ -616,6 +618,16 @@ func newStdioFlagSet(out io.Writer) (*flag.FlagSet, *stdioFlags) {
 		fmt.Fprintln(out, "  GEMINI_HANDS_NO_SANDBOX=1     Disable OS sandbox; use static Confirm guard")
 		fmt.Fprintln(out, "  GEMINI_HANDS_YOLO=1           Enable YOLO mode (disable confirmations; keeps OS sandbox and workspace limits)")
 		fmt.Fprintln(out, "  GEMINI_HANDS_SANDBOX_RO       Extra read-only host paths for sandbox (OS path-list separated)")
+		fmt.Fprintln(out, "  GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1")
+		fmt.Fprintln(out, "                                Opt-in. While the OS sandbox is active, hide the real home")
+		fmt.Fprintln(out, "                                (workspace, safe ~/.ssh/config and known_hosts, and --sandbox-ro")
+		fmt.Fprintln(out, "                                stay available; a workspace that is the home is not hidden) and")
+		fmt.Fprintln(out, "                                drop secret-like environment variables. A name matches when,")
+		fmt.Fprintln(out, "                                ignoring case, an underscore-separated segment is or ends with")
+		fmt.Fprintln(out, "                                SECRET, TOKEN, PASSWORD, PASSWD, APIKEY, or CREDENTIAL, or is")
+		fmt.Fprintln(out, "                                exactly PASS or PWD (PWD and OLDPWD are kept), or two segments")
+		fmt.Fprintln(out, "                                form API_KEY, ACCESS_KEY, or PRIVATE_KEY. PATH, HOME, USER, and")
+		fmt.Fprintln(out, "                                SSH_AUTH_SOCK are kept. No effect on Windows or if the sandbox is off")
 		fmt.Fprintln(out, "  GEMINI_HANDS_NO_LOGIN_PATH=1  Skip probing macOS/Unix login shell PATH")
 		fmt.Fprintln(out, "")
 		fmt.Fprintln(out, "Example mcpServers entry:")
@@ -638,6 +650,7 @@ type serveFlags struct {
 	noAuditLog  *bool
 	noSandbox   *bool
 	yolo        *bool
+	hideSecrets *bool
 	sandboxRO   stringSliceFlag
 	cfToken     *string
 	protocol    *string
@@ -666,6 +679,7 @@ func newServeFlagSet(out io.Writer) (*flag.FlagSet, *serveFlags) {
 		noAuditLog:  fs.Bool("no-audit-log", false, "Disable JSONL audit logging"),
 		noSandbox:   fs.Bool("no-sandbox", false, "Disable OS sandbox (macOS Seatbelt / Linux bwrap) for run_command"),
 		yolo:        fs.Bool("yolo", false, "Disable MCP tool confirmation prompts and command approval guards (keeps OS sandbox and workspace limits)"),
+		hideSecrets: fs.Bool("sandbox-hide-secrets", false, "Opt-in (off by default; or GEMINI_HANDS_SANDBOX_HIDE_SECRETS=1). While Seatbelt or bubblewrap is active, hide the real home from run_command (the workspace, safe SSH config/known_hosts, and --sandbox-ro stay available; a workspace that is the home is not hidden) and drop secret-like env names (SECRET, TOKEN, PASSWORD, API_KEY, ACCESS_KEY, and similar; keeps PATH, HOME, and SSH_AUTH_SOCK). No effect on Windows or when the sandbox is off"),
 		cfToken:     fs.String("cf-token", "", "Override Cloudflare Named Tunnel token (or env CLOUDFLARE_TUNNEL_TOKEN)"),
 		protocol:    fs.String("protocol", "", "Cloudflare transport protocol: auto, http2, or quic (or env GEMINI_HANDS_TUNNEL_PROTOCOL)"),
 		proxy:       fs.String("proxy", "", "Outbound proxy URL for cloudflared (or env GEMINI_HANDS_TUNNEL_PROXY / HTTPS_PROXY)"),
@@ -700,7 +714,7 @@ func runStdio(args []string) int {
 		return code
 	}
 	auditPath := resolveAuditLog(*fl.auditLog, *fl.noAuditLog)
-	return serveStdio(cfg, auditPath, *fl.noSandbox, *fl.yolo, resolveSandboxRO(fl.sandboxRO))
+	return serveStdio(cfg, auditPath, *fl.noSandbox, *fl.yolo, *fl.hideSecrets, resolveSandboxRO(fl.sandboxRO))
 }
 
 func runServe(args []string) int {
@@ -718,7 +732,7 @@ func runServe(args []string) int {
 		if code != 0 {
 			return code
 		}
-		return serveStdio(cfg, auditPath, *fl.noSandbox, *fl.yolo, sandboxRO)
+		return serveStdio(cfg, auditPath, *fl.noSandbox, *fl.yolo, *fl.hideSecrets, sandboxRO)
 	}
 	if *fl.setupUI {
 		return runTUI(true, true, auditPath)
@@ -752,7 +766,7 @@ func runServe(args []string) int {
 	if *fl.host != "" {
 		cfg.ListenHost = *fl.host
 	}
-	return serveConfig(cfg, auditPath, *fl.noSandbox, *fl.yolo, sandboxRO, serveTunnelOpts{
+	return serveConfig(cfg, auditPath, *fl.noSandbox, *fl.yolo, *fl.hideSecrets, sandboxRO, serveTunnelOpts{
 		CFToken:     *fl.cfToken,
 		Protocol:    *fl.protocol,
 		ProxyURL:    *fl.proxy,
@@ -760,7 +774,7 @@ func runServe(args []string) int {
 	})
 }
 
-func serveConfig(cfg config.Config, auditPath string, disableSandbox, yolo bool, sandboxRO []string, tunnelOpts serveTunnelOpts) int {
+func serveConfig(cfg config.Config, auditPath string, disableSandbox, yolo, hideSecrets bool, sandboxRO []string, tunnelOpts serveTunnelOpts) int {
 	i18n.ApplyConfig(cfg.Language)
 	if live := instance.Find(&cfg); live != nil {
 		fmt.Println(instance.Format(*live))
@@ -821,6 +835,9 @@ func serveConfig(cfg config.Config, auditPath string, disableSandbox, yolo bool,
 	if yolo {
 		rt.SetYolo(true)
 	}
+	if hideSecrets {
+		rt.SetSandboxHideSecrets(true)
+	}
 	if len(sandboxRO) > 0 {
 		rt.SetSandboxReadOnly(sandboxRO)
 	}
@@ -851,9 +868,9 @@ func serveConfig(cfg config.Config, auditPath string, disableSandbox, yolo bool,
 	printPassword()
 	if bearerToken != "" {
 		fmt.Printf("Static Bearer:   %s (enabled alongside OAuth)\n", tunnel.MaskSecret(bearerToken))
-		fmt.Println(formatHTTPStartupFull(rt.Root(), rt.SandboxMode(), auditPath, mcpURL, bearerToken, rt.Yolo(), rt.SandboxReadOnly()...))
+		fmt.Println(formatHTTPStartupFull(rt.Root(), rt.SandboxMode(), auditPath, mcpURL, bearerToken, rt.Yolo(), rt.SandboxHideSecrets(), rt.SandboxReadOnly()...))
 	} else {
-		fmt.Println(formatHTTPStartup(rt.Root(), rt.SandboxMode(), auditPath, mcpURL, rt.Yolo(), rt.SandboxReadOnly()...))
+		fmt.Println(formatHTTPStartup(rt.Root(), rt.SandboxMode(), auditPath, mcpURL, rt.Yolo(), rt.SandboxHideSecrets(), rt.SandboxReadOnly()...))
 	}
 	owner, _ := auth.LoadOwnerToken()
 	handler := server.HandlerWith(rt, server.Options{
@@ -898,7 +915,7 @@ func serveConfig(cfg config.Config, auditPath string, disableSandbox, yolo bool,
 }
 
 func formatHTTPStartupWithBearer(workspace, sandboxMode, auditPath, mcpURL, bearerToken string, sandboxRO ...string) string {
-	return formatHTTPStartupFull(workspace, sandboxMode, auditPath, mcpURL, bearerToken, false, sandboxRO...)
+	return formatHTTPStartupFull(workspace, sandboxMode, auditPath, mcpURL, bearerToken, false, false, sandboxRO...)
 }
 
 func printPublicEndpointBanner(w io.Writer, connect, publicURL, listenHost string, listenPort int, cf tunnel.CloudflareSettings) {
@@ -941,7 +958,7 @@ func printPublicEndpointBanner(w io.Writer, connect, publicURL, listenHost strin
 	fmt.Fprintln(w, "================================================================")
 }
 
-func serveStdio(cfg config.Config, auditPath string, disableSandbox, yolo bool, sandboxRO []string) int {
+func serveStdio(cfg config.Config, auditPath string, disableSandbox, yolo, hideSecrets bool, sandboxRO []string) int {
 	i18n.ApplyConfig(cfg.Language)
 	rt := runtime.New(cfg.HoldMs, cfg.Workspace)
 	if disableSandbox {
@@ -949,6 +966,9 @@ func serveStdio(cfg config.Config, auditPath string, disableSandbox, yolo bool, 
 	}
 	if yolo {
 		rt.SetYolo(true)
+	}
+	if hideSecrets {
+		rt.SetSandboxHideSecrets(true)
 	}
 	if len(sandboxRO) > 0 {
 		rt.SetSandboxReadOnly(sandboxRO)
@@ -965,6 +985,7 @@ func serveStdio(cfg config.Config, auditPath string, disableSandbox, yolo bool, 
 		DisableSandbox: disableSandbox,
 		SandboxMode:    rt.SandboxMode(),
 		Yolo:           rt.Yolo(),
+		HideSecrets:    rt.SandboxHideSecrets(),
 		SandboxRO:      rt.SandboxReadOnly(),
 	}))
 	mcpServer := server.New(rt, true, "", 0)

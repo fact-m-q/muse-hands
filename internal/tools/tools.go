@@ -76,7 +76,11 @@ func InstructionsFor(rt *runtime.Runtime) string {
 	if rt == nil {
 		return ""
 	}
-	return skills.Render(guideTextFor(rt.SandboxMode(), rt.Yolo()), rt.Root(), skills.Load(rt.Root()))
+	text := guideTextFor(rt.SandboxMode(), rt.Yolo())
+	if rt.SandboxHideSecrets() && rt.SandboxActive() {
+		text += "Secret hiding is on: sandboxed commands cannot read the rest of the real home (the workspace, safe SSH client files, and --sandbox-ro paths stay available; a workspace that is the home is not hidden). Secret-like environment variables are removed.\n"
+	}
+	return skills.Render(text, rt.Root(), skills.Load(rt.Root()))
 }
 
 // Result is the text (and optional image) a tool returns.

@@ -56,7 +56,7 @@ func TestWSLBwrapArgsOnWSL(t *testing.T) {
 func TestBuildBwrapArgsWSLBeforeWorkspaceBind(t *testing.T) {
 	pinWSL(t, true)
 	ws := filepath.Join(Canonical(t.TempDir()), "ws")
-	args := buildBwrapArgs(ws, "", nil, "/bin/sh", []string{"-c", "true"})
+	args := buildBwrapArgs(ws, "", "", nil, "/bin/sh", []string{"-c", "true"})
 	mnt, bind := -1, -1
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--tmpfs" && args[i+1] == "/mnt" && mnt == -1 {

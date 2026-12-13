@@ -58,10 +58,14 @@ func sandboxName() string {
 	return "seatbelt"
 }
 
-func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, auditDenied []string) (*exec.Cmd, error) {
+func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, auditDenied []string, hideSecrets bool) (*exec.Cmd, error) {
 	home, _ := os.UserHomeDir()
 	deny := append([]string{}, seatbeltSensitivePaths()...)
 	deny = append(deny, personalDenyPaths(home, workspace)...)
+	hideHome := ""
+	if hideSecrets {
+		hideHome = home
+	}
 
 	profile := seatbeltProfile(seatbeltOptions{
 		Workspace:         workspace,
@@ -72,6 +76,7 @@ func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, a
 		AllowReadLiterals: safeSSHFiles(home),
 		AllowReadSubpaths: extraRO,
 		AuditDenied:       auditDenied,
+		HideHome:          hideHome,
 	})
 	args := make([]string, 0, len(cmd.Args)+2)
 	args = append(args, "-p", profile, cmd.Path)

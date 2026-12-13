@@ -153,10 +153,18 @@ func TestLinuxBwrapSSHConfigOnlyVirtualHomeAndSandboxRO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"WRITE_FAIL", "CREATE_FAIL", "RO_FAIL", "WS_OK"} {
+	for _, want := range []string{"WRITE_FAIL", "RO_FAIL", "WS_OK"} {
 		if !strings.Contains(writeOut, want) {
 			t.Fatalf("missing %q in write check:\n%s", want, writeOut)
 		}
+	}
+	// The .ssh mask is a tmpfs, so a new file can appear inside the sandbox.
+	// It must not be created on the host.
+	if !strings.Contains(writeOut, "CREATE_OK") && !strings.Contains(writeOut, "CREATE_FAIL") {
+		t.Fatalf("missing ssh create result:\n%s", writeOut)
+	}
+	if _, statErr := os.Stat(filepath.Join(sshDir, "evil")); !os.IsNotExist(statErr) {
+		t.Fatalf("host ssh directory gained a file from the sandbox: %v", statErr)
 	}
 	if _, lookErr := exec.LookPath("ssh"); lookErr == nil {
 		sshOut, err := RunCommand(rt, session, "ssh -G -F "+q(configPath)+" 6000D", false, 5000, false)
@@ -167,4 +175,239 @@ func TestLinuxBwrapSSHConfigOnlyVirtualHomeAndSandboxRO(t *testing.T) {
 			t.Fatalf("ssh -G did not see the Host alias:\n%s", sshOut)
 		}
 	}
+}
+
+func TestLinuxBwrapHideSecretsDefaultOff(t *testing.T) {
+	if usableBwrapPath() == "" {
+		t.Skip("bwrap unavailable")
+	}
+	home, ws := linuxHideSecretsLayout(t)
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_HANDS_HOME", "")
+	t.Setenv("GEMINI_SPACE_HOME", "")
+	t.Setenv("GEMINI_HANDS_SANDBOX_HIDE_SECRETS", "")
+	t.Setenv("OPENAI_API_KEY", "sk-test-secret-value")
+	t.Setenv("GITHUB_TOKEN", "ghp_test")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("TOKENIZERS_PARALLELISM", "false")
+	t.Setenv("USER", "tester")
+
+	rt := New(5000, ws)
+	t.Cleanup(func() { rt.KillAll() })
+	if rt.SandboxHideSecrets() {
+		t.Fatal("secret hiding should stay off by default")
+	}
+	if !rt.SandboxActive() {
+		t.Fatal("expected an active bwrap sandbox")
+	}
+	out, err := RunCommand(rt, rt.Session("default-off"), linuxHideSecretsProbe(t, ws, home), false, 5000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"WS_OK", "CONFIG_TOKEN_XYZ", "sk-test-secret-value", "ghp_test", "/tmp/agent.sock", "false", "USER_KEPT", "PATH_KEPT"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q while secret hiding is off:\n%s", want, out)
+		}
+	}
+}
+
+func TestLinuxBwrapHideSecretsWorkspaceOutsideHome(t *testing.T) {
+	if usableBwrapPath() == "" {
+		t.Skip("bwrap unavailable")
+	}
+	home, ws := linuxHideSecretsLayout(t)
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_HANDS_HOME", "")
+	t.Setenv("GEMINI_SPACE_HOME", "")
+	t.Setenv("OPENAI_API_KEY", "sk-test-secret-value")
+	t.Setenv("GITHUB_TOKEN", "ghp_test")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("TOKENIZERS_PARALLELISM", "false")
+	t.Setenv("USER", "tester")
+
+	rt := New(5000, ws)
+	rt.SetSandboxHideSecrets(true)
+	t.Cleanup(func() { rt.KillAll() })
+	out, err := RunCommand(rt, rt.Session("hide-out"), linuxHideSecretsProbe(t, ws, home), false, 5000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"WS_OK", "TOKEN_HIDDEN", "API_HIDDEN", "GH_HIDDEN", "/tmp/agent.sock", "false", "USER_KEPT", "PATH_KEPT"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"CONFIG_TOKEN_XYZ", "sk-test-secret-value", "ghp_test"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("secret %q leaked:\n%s", forbidden, out)
+		}
+	}
+}
+
+func TestLinuxBwrapHideSecretsWorkspaceInsideHome(t *testing.T) {
+	if usableBwrapPath() == "" {
+		t.Skip("bwrap unavailable")
+	}
+	home := linuxHideSecretsHome(t)
+	ws := filepath.Join(home, "proj")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws, "note.txt"), []byte("PROJECT_NOTE\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	roFile := filepath.Join(home, ".myapp", "cfg.ini")
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_HANDS_HOME", "")
+	t.Setenv("GEMINI_SPACE_HOME", "")
+	t.Setenv("OPENAI_API_KEY", "sk-test-secret-value")
+
+	rt := New(5000, ws)
+	rt.SetSandboxHideSecrets(true)
+	rt.SetSandboxReadOnly([]string{filepath.Dir(roFile)})
+	t.Cleanup(func() { rt.KillAll() })
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	token := filepath.Join(home, ".config", "app", "token")
+	key := filepath.Join(home, ".ssh", "id_rsa")
+	cfg := filepath.Join(home, ".ssh", "config")
+	cmd := strings.Join([]string{
+		"cat " + q(filepath.Join(ws, "note.txt")),
+		"echo more > " + q(filepath.Join(ws, "extra.txt")) + " && echo WS_WRITE_OK || echo WS_WRITE_FAIL",
+		"mkdir -p \"$HOME/.app\" && echo virt > \"$HOME/.app/f\" && cat \"$HOME/.app/f\"",
+		"cat " + q(cfg) + " && echo REAL_SSH_OK || echo REAL_SSH_FAIL",
+		"cat \"$HOME/.ssh/config\" && echo VIRT_SSH_OK || echo VIRT_SSH_FAIL",
+		"cat " + q(key) + " || echo KEY_HIDDEN",
+		"cat " + q(token) + " || echo TOKEN_HIDDEN",
+		"cat " + q(roFile),
+		"echo hack >> " + q(roFile) + " && echo RO_WRITE_OK || echo RO_WRITE_FAIL",
+		"echo hack >> " + q(cfg) + " && echo SSH_WRITE_OK || echo SSH_WRITE_FAIL",
+		"printenv OPENAI_API_KEY || echo API_HIDDEN",
+	}, " ; ")
+	before, err := os.ReadFile(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RunCommand(rt, rt.Session("hide-in"), cmd, false, 5000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"PROJECT_NOTE", "WS_WRITE_OK", "virt", "Host demo", "REAL_SSH_OK", "VIRT_SSH_OK", "KEY_HIDDEN", "TOKEN_HIDDEN", "CUSTOM_RO", "RO_WRITE_FAIL", "SSH_WRITE_FAIL", "API_HIDDEN"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q:\n%s", want, out)
+		}
+	}
+	for _, forbidden := range []string{"CONFIG_TOKEN_XYZ", "PRIVATE-KEY", "sk-test-secret-value"} {
+		if strings.Contains(out, forbidden) {
+			t.Fatalf("secret %q leaked:\n%s", forbidden, out)
+		}
+	}
+	after, err := os.ReadFile(token)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("host token changed: %q err=%v", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "extra.txt")); err != nil {
+		t.Fatalf("workspace write did not land on the host: %v", err)
+	}
+}
+
+func TestLinuxBwrapHideSecretsWorkspaceIsHome(t *testing.T) {
+	if usableBwrapPath() == "" {
+		t.Skip("bwrap unavailable")
+	}
+	home := linuxHideSecretsHome(t)
+	t.Setenv("HOME", home)
+	t.Setenv("GEMINI_HANDS_HOME", "")
+	t.Setenv("GEMINI_SPACE_HOME", "")
+	t.Setenv("OPENAI_API_KEY", "sk-test-secret-value")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+
+	rt := New(5000, home)
+	rt.SetSandboxHideSecrets(true)
+	t.Cleanup(func() { rt.KillAll() })
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	token := filepath.Join(home, ".config", "app", "token")
+	note := filepath.Join(home, "note.txt")
+	if err := os.WriteFile(note, []byte("HOME_NOTE\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := strings.Join([]string{
+		"cat " + q(note),
+		"echo more > " + q(filepath.Join(home, "extra.txt")) + " && echo WS_WRITE_OK || echo WS_WRITE_FAIL",
+		"cat " + q(token),
+		"printenv OPENAI_API_KEY || echo API_HIDDEN",
+		"printenv SSH_AUTH_SOCK",
+	}, " ; ")
+	out, err := RunCommand(rt, rt.Session("hide-home-ws"), cmd, false, 5000, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"HOME_NOTE", "WS_WRITE_OK", "CONFIG_TOKEN_XYZ", "API_HIDDEN", "/tmp/agent.sock"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q when workspace is the home:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "sk-test-secret-value") {
+		t.Fatalf("API key leaked even though the home is the workspace:\n%s", out)
+	}
+}
+
+func linuxHideSecretsHome(t *testing.T) string {
+	t.Helper()
+	base, err := os.MkdirTemp("/var/tmp", "gh-home-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	home := filepath.Join(base, "home")
+	for _, dir := range []string{
+		filepath.Join(home, ".config", "app"),
+		filepath.Join(home, ".ssh"),
+		filepath.Join(home, ".myapp"),
+		filepath.Join(home, "go"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(home, ".config", "app", "token"): "CONFIG_TOKEN_XYZ\n",
+		filepath.Join(home, ".ssh", "config"):          "Host demo\n  HostName 127.0.0.1\n",
+		filepath.Join(home, ".ssh", "known_hosts"):     "known\n",
+		filepath.Join(home, ".ssh", "id_rsa"):          "PRIVATE-KEY\n",
+		filepath.Join(home, ".myapp", "cfg.ini"):       "CUSTOM_RO\n",
+		filepath.Join(home, ".gitconfig"):              "[user]\n\tname = Ada\n",
+	}
+	for path, body := range files {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Canonical(home)
+}
+
+func linuxHideSecretsLayout(t *testing.T) (home, ws string) {
+	t.Helper()
+	home = linuxHideSecretsHome(t)
+	wsRaw, err := os.MkdirTemp("/var/tmp", "gh-ws-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(wsRaw) })
+	return home, Canonical(wsRaw)
+}
+
+func linuxHideSecretsProbe(t *testing.T, ws, home string) string {
+	t.Helper()
+	q := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	token := filepath.Join(home, ".config", "app", "token")
+	return strings.Join([]string{
+		"echo hi > " + q(filepath.Join(ws, "note.txt")) + " && echo WS_OK || echo WS_FAIL",
+		"cat " + q(token) + " || echo TOKEN_HIDDEN",
+		"printenv OPENAI_API_KEY || echo API_HIDDEN",
+		"printenv GITHUB_TOKEN || echo GH_HIDDEN",
+		"printenv SSH_AUTH_SOCK || echo SOCK_MISSING",
+		"printenv TOKENIZERS_PARALLELISM || echo TOK_MISSING",
+		"printenv USER >/dev/null && echo USER_KEPT || echo USER_MISSING",
+		"printenv PATH >/dev/null && echo PATH_KEPT || echo PATH_MISSING",
+	}, " ; ")
 }

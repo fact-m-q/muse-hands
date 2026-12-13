@@ -54,7 +54,7 @@ func sandboxName() string {
 	return "bwrap"
 }
 
-func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, auditDenied []string) (*exec.Cmd, error) {
+func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, auditDenied []string, hideSecrets bool) (*exec.Cmd, error) {
 	bin := usableBwrapPath()
 	if bin == "" {
 		return cmd, nil
@@ -77,6 +77,10 @@ func wrapSandboxCommand(cmd *exec.Cmd, workspace, sandboxHome string, extraRO, a
 	if len(cmd.Args) > 1 {
 		tail = cmd.Args[1:]
 	}
-	args := buildBwrapArgs(workspace, sandboxHome, masks, cmd.Path, tail)
+	hideHome := ""
+	if hideSecrets {
+		hideHome, _ = os.UserHomeDir()
+	}
+	args := buildBwrapArgs(workspace, sandboxHome, hideHome, masks, cmd.Path, tail)
 	return exec.Command(bin, args...), nil
 }

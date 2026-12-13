@@ -14,6 +14,10 @@ type seatbeltOptions struct {
 	AllowReadLiterals []string
 	AllowReadSubpaths []string
 	AuditDenied       []string
+	// HideHome is the real home to deny when opt-in secret hiding is on.
+	// Empty leaves the profile unchanged. A workspace that is the home, or
+	// that contains the home, is not denied.
+	HideHome string
 }
 
 // seatbeltProfile builds the macOS Seatbelt SBPL profile for run_command.
@@ -75,6 +79,7 @@ func seatbeltProfile(opts seatbeltOptions) string {
 	// Last rule wins: deny sensitive credential roots (including ~/.ssh private
 	// keys), personal folders, and shell histories before selective read allowances.
 	appendSeatbeltRule(&b, "deny", "file-read* file-write*", "subpath", expandSandboxPaths(opts.DenyPaths, ws, false))
+	appendSeatbeltHomeHide(&b, opts, ws, vhome)
 	appendSeatbeltRule(&b, "allow", "file-read-metadata", "literal", uniqueNonEmptyPaths(opts.SSHMetaDirs))
 	appendSeatbeltRule(&b, "allow", "file-read*", "literal", uniqueNonEmptyPaths(opts.AllowReadLiterals))
 	appendSeatbeltRule(&b, "allow", "file-read*", "subpath", expandSandboxPaths(opts.AllowReadSubpaths, ws, false))
@@ -82,6 +87,41 @@ func seatbeltProfile(opts seatbeltOptions) string {
 	// Audit denials stay very last so even --sandbox-ro cannot expose the audit log.
 	appendSeatbeltRule(&b, "deny", "file-read* file-write*", "subpath", expandSandboxPaths(opts.AuditDenied, ws, false))
 	return b.String()
+}
+
+// appendSeatbeltHomeHide denies the real home, then re-allows the workspace,
+// virtual home, and temp dirs when they sit inside it. Later rules still
+// re-open safe SSH files and --sandbox-ro paths, and the audit deny stays last.
+func appendSeatbeltHomeHide(b *strings.Builder, opts seatbeltOptions, ws, vhome string) {
+	home, ok := realHomeHidePath(ws, opts.HideHome)
+	if !ok {
+		return
+	}
+	appendSeatbeltRule(b, "deny", "file-read* file-write*", "subpath", []string{home})
+	var reopen []string
+	if ws != "" && (ws == home || Within(ws, home)) {
+		reopen = append(reopen, ws)
+	}
+	if vhome != "" && (vhome == home || Within(vhome, home)) {
+		reopen = append(reopen, vhome)
+	}
+	for _, dir := range opts.TempDirs {
+		c := Canonical(dir)
+		if c == "" || c == "/" {
+			continue
+		}
+		if c == home || Within(c, home) {
+			reopen = append(reopen, c)
+		}
+	}
+	appendSeatbeltRule(b, "allow", "file-read* file-write*", "subpath", uniqueNonEmptyPaths(reopen))
+	if ws != "" && (ws == home || Within(ws, home)) {
+		b.WriteString(`(deny file-write-unlink (literal "` + sbplString(ws) + "\"))\n")
+	}
+	if vhome != "" && (vhome == home || Within(vhome, home)) {
+		vssh := filepath.Join(vhome, ".ssh")
+		b.WriteString(`(deny file-write* (subpath "` + sbplString(vssh) + "\"))\n")
+	}
 }
 
 func filterWritableAncestors(paths []string, vhome string) []string {
