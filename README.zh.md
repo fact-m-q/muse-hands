@@ -185,10 +185,24 @@ Gemini Hands 始终只监听本机（`public` 听 `0.0.0.0`）。远程接法把
 
 ### tailscale
 
-1. 安装并登录 Tailscale（[下载](https://tailscale.com/download)）。
-2. 在 [管理后台 DNS](https://login.tailscale.com/admin/dns) 打开 **HTTPS 证书** 和 **Funnel**。
-3. `gemini-hands config set connect=tailscale` 后 `serve`。地址留空，启动时开通 Funnel。没有 `tailscale` 会打印安装说明并退出。
-4. 主机名一般是 `https://<机器名>.<tailnet>.ts.net`，比较稳定。
+1. 安装并在本地客户端完成登录 Tailscale（[下载](https://tailscale.com/download)），确认桌面右下角托盘或顶部菜单栏图标处于已连接状态（不是未登录的 `Log in` 状态）。
+2. 在 [Tailscale 管理后台 DNS](https://login.tailscale.com/admin/dns) 打开 **MagicDNS** 和 **HTTPS Certificates**。
+3. **首次开通 Funnel 的网页授权确认（必看：为什么会一直停在「正在开通 Tailscale Funnel…」）**：Tailscale 管理后台的 DNS 页面并没有单独的 Funnel 开关；你的账号/节点**第一次**调用 `tailscale funnel` 时，Tailscale CLI 会输出一个一次性授权链接（`https://login.tailscale.com/f/funnel?node=...`），然后**一直挂起阻塞，直到你在浏览器打开该链接并点击 Enable**（点击后会自动写入 `funnel` ACL 权限）。
+   - 如果启动时一直停在「正在开通 Tailscale Funnel…」，请打开终端打印出的 `https://login.tailscale.com/f/...` 授权链接；若旧版本终端未回显该链接，可在终端手动执行一次下面的命令查看并完成网页确认：
+
+     ```bash
+     # macOS / Linux（或 PATH 已生效的新 Windows 终端）：
+     tailscale funnel --bg --yes 7676
+     ```
+
+     ```powershell
+     # Windows PowerShell（刚装完 Tailscale、旧窗口尚未刷新 PATH 时可直接用完整路径）：
+     & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --yes 7676
+     ```
+
+     把打印出的 `https://login.tailscale.com/f/...` 复制到浏览器点击 **Enable**，授权完成后本次及后续 `gemini-hands serve` 都会立即放行启动。
+4. 执行 `gemini-hands config set connect=tailscale` 后 `gemini-hands serve`（地址留空，启动时自动开通 Funnel；未检测到 `tailscale` 时会打印安装说明并退出）。
+5. 主机名一般是 `https://<机器名>.<tailnet>.ts.net`，重启也不会变。*（如果不想登录账号或配置 Tailscale 后台授权，可改选免账号零确认的 `cloudflare` 临时隧道。）*
 
 ### cloudflare
 
@@ -435,6 +449,7 @@ MCP `initialize` 会带上 `title` 和 `icons`。网页版 Gemini 自定义应�
 | 命名隧道下 POST /mcp 返回 403 | 源站在回环地址，`Host` 却是公网主机名。把该根地址写入配置，或把隧道的 HTTP Host Header 设为 `127.0.0.1:<端口>` |
 | 已连接但没有工具 | 在网页版 Gemini 的对话里显式选中这个已连接的应用 |
 | `url` 只有 `http://127.0.0.1` | 远程接法还没启动，或还在申请隧道 |
+| 一直卡在「正在开通 Tailscale Funnel…」 | Tailscale 正在后台等待首次网页授权确认：① 确认桌面托盘/菜单栏 Tailscale 客户端已登录；② 在 [管理后台 DNS](https://login.tailscale.com/admin/dns) 开启 **MagicDNS** 与 **HTTPS Certificates**；③ 在终端手动跑一次 `tailscale funnel --bg --yes 7676`（Windows PowerShell 可用 `& "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --yes 7676`），把打印出的 `https://login.tailscale.com/f/funnel?node=…` 复制到浏览器点击 **Enable** 即可 |
 | Tailscale Funnel 失败 | 已安装并登录？后台 Funnel / HTTPS 证书打开了？在 PATH 里？看 `~/.gemini-hands/tailscale.log` |
 | 未找到 `tailscale` | Tailscale 模式需要安装 `tailscale`，装好后再 `serve` |
 | trycloudflare 超时 | 看 `~/.gemini-hands/cloudflared.log`；网络要能连 Cloudflare |

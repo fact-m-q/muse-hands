@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -225,25 +226,39 @@ func EnableFunnel(port int) (string, error) {
 		return "", &config.Error{Msg: i18n.T("err.no_tailscale", map[string]any{"install": i18n.T("install.tailscale", nil)})}
 	}
 	_ = os.MkdirAll(config.Dir(), 0o700)
-	logPath := config.Dir() + "/tailscale.log"
-	run := func(args ...string) (string, int, error) {
+	logPath := filepath.Join(config.Dir(), "tailscale.log")
+	run := func(stream bool, args ...string) (string, int, error) {
 		cmd := exec.Command(path, args...)
-		out, err := cmd.CombinedOutput()
+		var buf bytes.Buffer
+		logFile, ferr := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if ferr == nil {
+			_, _ = logFile.WriteString("$ " + path + " " + strings.Join(args, " ") + "\n")
+		}
+		writers := []io.Writer{&buf}
+		if ferr == nil {
+			writers = append(writers, logFile)
+		}
+		if stream {
+			writers = append(writers, os.Stdout)
+		}
+		mw := io.MultiWriter(writers...)
+		cmd.Stdout = mw
+		cmd.Stderr = mw
+		err := cmd.Run()
+		if ferr == nil {
+			_, _ = logFile.WriteString("\n")
+			_ = logFile.Close()
+		}
 		code := 0
 		if cmd.ProcessState != nil {
 			code = cmd.ProcessState.ExitCode()
 		}
-		f, ferr := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if ferr == nil {
-			_, _ = f.WriteString("$ " + path + " " + strings.Join(args, " ") + "\n" + string(out) + "\n")
-			_ = f.Close()
-		}
 		if err != nil && code == 0 {
 			code = 1
 		}
-		return string(out), code, err
+		return buf.String(), code, err
 	}
-	status, code, err := run("status")
+	status, code, err := run(false, "status")
 	if err != nil && status == "" {
 		return "", &config.Error{Msg: i18n.T("err.tailscale_call", map[string]any{"error": err.Error()})}
 	}
@@ -253,7 +268,9 @@ func EnableFunnel(port int) (string, error) {
 	if regexp.MustCompile(`(?i)logged out`).MatchString(status) {
 		return "", &config.Error{Msg: i18n.T("err.tailscale_logged_out", nil)}
 	}
-	started, code, err := run("funnel", "--bg", "--yes", itoa(port))
+	// Stream stdout/stderr live so any first-time `https://login.tailscale.com/f/funnel?node=...`
+	// approval prompt from Tailscale is visible immediately instead of hanging silently.
+	started, code, err := run(true, "funnel", "--bg", "--yes", itoa(port))
 	if err != nil && started == "" {
 		return "", &config.Error{Msg: i18n.T("err.funnel_failed", map[string]any{"error": err.Error()})}
 	}
@@ -263,7 +280,7 @@ func EnableFunnel(port int) (string, error) {
 	if url := FunnelURLFromText(started); url != "" {
 		return url, nil
 	}
-	raw, code, _ := run("funnel", "status", "--json")
+	raw, code, _ := run(false, "funnel", "status", "--json")
 	if code == 0 {
 		var parsed any
 		if json.Unmarshal([]byte(raw), &parsed) == nil {
@@ -272,7 +289,7 @@ func EnableFunnel(port int) (string, error) {
 			}
 		}
 	}
-	text, _, _ := run("funnel", "status")
+	text, _, _ := run(false, "funnel", "status")
 	if url := FunnelURLFromText(text); url != "" {
 		return url, nil
 	}

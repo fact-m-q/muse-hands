@@ -185,10 +185,24 @@ For clients on this computer. No OAuth. Use it for the Gemini app, debugging, or
 
 ### tailscale
 
-1. Install and sign in to Tailscale ([downloads](https://tailscale.com/download)).
-2. In [admin DNS](https://login.tailscale.com/admin/dns) turn on **HTTPS certificates** and **Funnel**.
-3. `gemini-hands config set connect=tailscale` then `serve`. Leave the URL empty; Funnel is enabled on start. If `tailscale` is missing, `serve` prints install notes and exits.
-4. The hostname is usually `https://<machine>.<tailnet>.ts.net` and stays stable.
+1. Install and sign in to the local Tailscale app ([downloads](https://tailscale.com/download)). Make sure the system tray / menu-bar icon shows **Connected** (not waiting on `Log in`).
+2. In [Tailscale Admin → DNS](https://login.tailscale.com/admin/dns), turn on **MagicDNS** and **HTTPS Certificates**.
+3. **First-time Funnel browser approval (why startup can wait at `Enabling Tailscale Funnel…`)**: Tailscale Funnel does not have a toggle on the DNS page—the first time Funnel is requested on your tailnet, `tailscale funnel` prints a one-time approval URL (`https://login.tailscale.com/f/funnel?node=...`) and **waits indefinitely until you open that link in your browser and click Enable** (which adds the `funnel` ACL policy automatically).
+   - If `serve` (or **Save and start**) waits at `Enabling Tailscale Funnel…`, open the printed `https://login.tailscale.com/f/...` link—or run `tailscale funnel` once directly in a terminal to display and approve it:
+
+     ```bash
+     # macOS / Linux (or a new Windows terminal with tailscale on PATH):
+     tailscale funnel --bg --yes 7676
+     ```
+
+     ```powershell
+     # Windows PowerShell (works immediately even before PATH refreshes after install):
+     & "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --yes 7676
+     ```
+
+     Open the printed `https://login.tailscale.com/f/...` URL in your browser and click **Enable**. Once approved, `gemini-hands serve` proceeds immediately on this and all future starts.
+4. Run `gemini-hands config set connect=tailscale` then `gemini-hands serve` (leave the URL empty; Funnel is enabled on start; if `tailscale` is missing, `serve` prints install notes and exits).
+5. The hostname is `https://<machine>.<tailnet>.ts.net` and stays stable across restarts. *(If you prefer zero account setup and zero browser approval, choose `cloudflare` quick tunnel instead.)*
 
 ### cloudflare
 
@@ -435,6 +449,7 @@ If the preferred port is taken by something else, the next 30 ports are tried an
 | POST /mcp is 403 through a named tunnel | The origin is loopback and `Host` is the public name. Set that origin in config, or set the tunnel HTTP Host Header to `127.0.0.1:<port>` |
 | Connected, but no tools | In Gemini Web, select this connected app in the chat |
 | `url` is only `http://127.0.0.1` | Remote mode has not started, or the tunnel is still coming up |
+| Stuck at `Enabling Tailscale Funnel…` | Tailscale is waiting for first-time browser approval: (1) confirm the local Tailscale tray/menu-bar app is signed in; (2) enable **MagicDNS** and **HTTPS Certificates** in [Admin → DNS](https://login.tailscale.com/admin/dns); (3) run `tailscale funnel --bg --yes 7676` (Windows PowerShell: `& "C:\Program Files\Tailscale\tailscale.exe" funnel --bg --yes 7676`), open the printed `https://login.tailscale.com/f/funnel?node=…` URL in your browser, and click **Enable** |
 | Tailscale Funnel failed | Installed and signed in? Funnel / HTTPS certs on? On `PATH`? See `~/.gemini-hands/tailscale.log` |
 | `tailscale` not found | Tailscale mode needs the `tailscale` binary. Install it, then `serve` again |
 | trycloudflare timed out | `~/.gemini-hands/cloudflared.log`; the network must reach Cloudflare |
