@@ -359,7 +359,7 @@ func TestBubbleTeaMouseAndChineseInput(t *testing.T) {
 	t.Setenv("GEMINI_SPACE_HOME", "")
 	i18n.Set("en")
 	m := NewModel(nil, false)
-	m.SetSize(96, 26)
+	m.SetSize(96, 28)
 	_ = m.View()
 
 	findHit := func(zone hitZone, index int) hitBox {
