@@ -185,8 +185,8 @@ func Parse(data []byte) (Config, error) {
 	if raw.Language != nil && strings.TrimSpace(*raw.Language) != "" {
 		language = strings.ToLower(strings.TrimSpace(*raw.Language))
 	}
-	if language != "en" && language != "zh" {
-		return Config{}, configErr("language must be en or zh")
+	if language != "en" && language != "zh" && language != "ja" {
+		return Config{}, configErr("language must be en, zh, or ja")
 	}
 
 	return Config{

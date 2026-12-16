@@ -75,7 +75,7 @@ func NewModel(existing *config.Config, edit bool) *Model {
 		i18n.ApplyConfig(existing.Language)
 		m.language = existing.Language
 	}
-	if m.language != "zh" {
+	if m.language != "zh" && m.language != "ja" {
 		m.language = "en"
 	}
 	if existing == nil || edit {
@@ -486,9 +486,13 @@ func (m *Model) openForm(back bool) {
 	wsVal := setup.DefaultWorkspaceText(m.existing)
 	urlVal := ""
 	if m.existing != nil {
-		if m.existing.Language == "zh" {
+		switch m.existing.Language {
+		case "zh":
 			m.language = "zh"
 			m.langIndex = 0
+		case "ja":
+			m.language = "ja"
+			m.langIndex = 2
 		}
 		for i, mode := range setup.Modes {
 			if mode == m.existing.Connect {
@@ -609,8 +613,11 @@ func (m *Model) headerLines(title string, contentWidth int) []string {
 	header := styleLines(wrapPlain(title, contentWidth), titleStyle)
 	if m.height == 0 || m.height >= 20 {
 		hintText := "Tab/↑↓ move · ←→/Space select · Enter confirm · Esc quit · Mouse"
-		if m.language == "zh" {
+		switch m.language {
+		case "zh":
 			hintText = "Tab/↑↓ 移动 · ←→/空格 选择 · Enter 确认 · Esc 退出 · 支持鼠标"
+		case "ja":
+			hintText = "Tab/↑↓ 移動 · ←→/Space 選択 · Enter 確定 · Esc 終了 · マウス対応"
 		}
 		header = append(header, styleLines(wrapPlain(hintText, contentWidth), r.NewStyle().Foreground(colorMuted))...)
 	}
@@ -692,7 +699,7 @@ func (m *Model) renderForm() (string, []hitBox) {
 	secStart[0] = len(body)
 	body = append(body, styleLines(wrapPlain("语言 / Language", contentWidth), labelStyle)...)
 	langOffset := len(body)
-	langRows, langHits := renderRadioGroup(r, []string{"中文", "English"}, m.langIndex, m.focus == 0, contentWidth, zoneLang)
+	langRows, langHits := renderRadioGroup(r, []string{"中文", "English", "日本語"}, m.langIndex, m.focus == 0, contentWidth, zoneLang)
 	body = append(body, langRows...)
 	appendHits(langOffset, langHits)
 	secEnd[0] = len(body)
@@ -822,15 +829,18 @@ func (m *Model) nudge(delta int) {
 
 func (m *Model) setLanguageIndex(idx int) {
 	if idx < 0 {
-		idx = 1
+		idx = 2
 	}
-	if idx > 1 {
+	if idx > 2 {
 		idx = 0
 	}
 	m.langIndex = idx
-	if m.langIndex == 0 {
+	switch m.langIndex {
+	case 0:
 		m.language = "zh"
-	} else {
+	case 2:
+		m.language = "ja"
+	default:
 		m.language = "en"
 	}
 	i18n.Set(m.language)

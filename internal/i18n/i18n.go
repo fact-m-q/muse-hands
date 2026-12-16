@@ -12,10 +12,10 @@ func Current() string { return current }
 
 var current = DefaultLanguage
 
-// Set selects zh or en. Anything else falls back to English.
+// Set selects en, zh, or ja. Anything else falls back to English.
 func Set(language string) string {
 	text := strings.ToLower(strings.TrimSpace(language))
-	if text == "zh" || text == "en" {
+	if text == "zh" || text == "en" || text == "ja" {
 		current = text
 	} else {
 		current = DefaultLanguage
@@ -29,7 +29,7 @@ func Activate() string { return Set(peek()) }
 // ApplyConfig uses the config language unless GEMINI_HANDS_LANG overrides it.
 func ApplyConfig(language string) string {
 	override := strings.ToLower(strings.TrimSpace(os.Getenv("GEMINI_HANDS_LANG")))
-	if override == "zh" || override == "en" {
+	if override == "zh" || override == "en" || override == "ja" {
 		return Set(override)
 	}
 	return Set(language)
@@ -37,7 +37,7 @@ func ApplyConfig(language string) string {
 
 func peek() string {
 	override := strings.ToLower(strings.TrimSpace(os.Getenv("GEMINI_HANDS_LANG")))
-	if override == "zh" || override == "en" {
+	if override == "zh" || override == "en" || override == "ja" {
 		return override
 	}
 	return readConfigLanguage()
@@ -64,7 +64,7 @@ func readConfigLanguage() string {
 		return DefaultLanguage
 	}
 	text := strings.ToLower(strings.TrimSpace(stringify(raw["language"])))
-	if text == "zh" || text == "en" {
+	if text == "zh" || text == "en" || text == "ja" {
 		return text
 	}
 	return DefaultLanguage
@@ -80,12 +80,15 @@ func TLang(language, key string, args map[string]any) string {
 		lang = current
 	}
 	table := enTable
-	if lang != "en" {
+	switch lang {
+	case "zh":
 		table = zhTable
+	case "ja":
+		table = jaTable
 	}
 	text, ok := table[key]
 	if !ok {
-		text = zhTable[key]
+		text = enTable[key]
 		if text == "" {
 			text = key
 		}

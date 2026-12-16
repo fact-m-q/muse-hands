@@ -151,7 +151,7 @@ func runInitWithOutput(args []string, out io.Writer) int {
 	port := fs.Int("port", config.DefaultPort, "HTTP listen port")
 	host := fs.String("listen-host", "", "HTTP listen address")
 	workspace := fs.String("workspace", "~", "Workspace directory bound to this server")
-	language := fs.String("language", "", "UI/CLI language: en or zh")
+	language := fs.String("language", "", "UI/CLI language: en, zh, or ja")
 	cfToken := fs.String("cf-token", "", "Cloudflare Named Tunnel token (saved 0600 in cloudflare.json; omit for trycloudflare)")
 	cfTokenStdin := fs.Bool("cf-token-stdin", false, "Read Cloudflare Named Tunnel token from stdin")
 	cfProtocol := fs.String("cf-protocol", "", "Cloudflare transport protocol: auto, http2, or quic")
