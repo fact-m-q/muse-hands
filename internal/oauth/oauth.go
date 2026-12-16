@@ -33,6 +33,7 @@ const (
 )
 
 var googleRedirect = regexp.MustCompile(`(?i)^oauth-redirect(?:-[a-z0-9]+)?\.googleusercontent\.com$`)
+var metaRedirect = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+\.)*meta\.ai$`)
 
 var allowedHosts = map[string]struct{}{
 	"gemini.google.com": {}, "oauth-redirect.googleusercontent.com": {},
@@ -154,7 +155,15 @@ func RedirectAllowed(raw string) bool {
 	if _, ok := allowedHosts[host]; ok {
 		return true
 	}
-	return googleRedirect.MatchString(host)
+	if googleRedirect.MatchString(host) || metaRedirect.MatchString(host) {
+		return true
+	}
+	for _, extra := range strings.Split(os.Getenv("GEMINI_HANDS_OAUTH_ALLOWED_HOSTS"), ",") {
+		if strings.EqualFold(strings.TrimSpace(extra), host) && host != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // Register stores a client after checking every redirect URI.

@@ -12,6 +12,16 @@ func TestRedirectAndApproval(t *testing.T) {
 	if !RedirectAllowed("https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp") {
 		t.Fatal("google redirect")
 	}
+	if !RedirectAllowed("https://agent.meta.ai/api/hatch/oauth/callback") || !RedirectAllowed("https://muse.meta.ai/callback") {
+		t.Fatal("meta redirect")
+	}
+	if RedirectAllowed("http://agent.meta.ai/api/hatch/oauth/callback") || RedirectAllowed("https://evil-meta.ai/callback") {
+		t.Fatal("bad meta redirect accepted")
+	}
+	t.Setenv("GEMINI_HANDS_OAUTH_ALLOWED_HOSTS", "custom.example.com, other.example.com")
+	if !RedirectAllowed("https://custom.example.com/cb") {
+		t.Fatal("env allowed host rejected")
+	}
 	if RedirectAllowed("https://evil.example/callback") || RedirectAllowed("javascript://localhost/%0aalert(1)") {
 		t.Fatal("bad redirect accepted")
 	}
