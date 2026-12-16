@@ -2,15 +2,20 @@
   <img src="docs/icon.svg" width="112" height="112" alt="Gemini Hands icon: a gold hand and spark on navy">
 </p>
 
-<h1 align="center">Gemini Hands</h1>
+<h1 align="center">Muse Hands</h1>
+
+<p align="center">
+  Local MCP hands for <strong>Meta Muse</strong> (and Gemini on the web) on this machine.<br>
+  A fork of <a href="https://github.com/luckfu/gemini-hands"><code>luckfu/gemini-hands</code></a> adding OAuth redirect support for Meta Muse (<code>*.meta.ai</code>) and custom hosts via <code>GEMINI_HANDS_OAUTH_ALLOWED_HOSTS</code>.
+</p>
+
+> **Fork differences from `luckfu/gemini-hands`**
+> - Allows HTTPS OAuth redirect URIs on `*.meta.ai` (including `https://agent.meta.ai/api/hatch/oauth/callback` used by Meta Muse custom connectors).
+> - Adds `GEMINI_HANDS_OAUTH_ALLOWED_HOSTS` (comma-separated HTTPS hostnames) so additional OAuth clients can be allowed without rebuilding.
+> - Prebuilt binaries are published in [Releases](https://github.com/fact-m-q/muse-hands/releases).
 
 <p align="center">
   <a href="./README.md">English</a> · <a href="./README.zh.md">简体中文</a>
-</p>
-
-<p align="center">
-  Local MCP hands for <strong>Gemini on the web</strong> and the Gemini app on this machine.<br>
-  The server runs on your computer as a single Go binary. Gemini reads files, searches code, and runs commands through it.
 </p>
 
 <p align="center">
